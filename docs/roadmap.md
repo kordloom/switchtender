@@ -19,7 +19,7 @@ over the tools a fleet already runs.
   Puppet estates running the open fork, with the same approval gates and offline-verifiable
   evidence. That is the part still ahead: importing a fleet is not the same as running it. If you
   run Puppet or OpenVox,
-  [tell us what it needs to do](mailto:hello@kordloom.com?subject=OpenVox%20on%20SwitchTender).
+  [tell us what it needs to do](mailto:hello@switchtender.com?subject=OpenVox%20on%20SwitchTender).
 
 ## Near term
 
