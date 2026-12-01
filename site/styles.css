@@ -225,14 +225,14 @@ h1 {
 .strip.path b { font-size: 19px; }
 
 /* Sections */
-.section { padding: 96px 24px; }
+.section { padding: 80px 24px; }
 .section-head { max-width: 640px; margin: 0 auto 52px; text-align: center; }
 .section-head h2, .cta h2, .governance h2 {
 	font-family: "Space Grotesk", sans-serif; font-weight: 700; letter-spacing: -0.02em;
 	font-size: clamp(28px, 4vw, 42px); line-height: 1.1;
 }
 .section-head p { margin-top: 16px; font-size: 17px; color: var(--muted); }
-.section-head a { color: var(--accent); }
+.section-head a:not(.btn):not(.ghost) { color: var(--accent); }
 .section-head h3 { font-family: "Space Grotesk", sans-serif; font-weight: 600; font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; }
 /* A section with more than a lede puts its heading in a left column and its copy on the right, so
    the copy runs the full width of the cards and code beneath it instead of a centered column of
@@ -241,7 +241,7 @@ h1 {
 	max-width: none; margin: 0 0 48px; text-align: left;
 	display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); column-gap: 64px; align-items: start;
 }
-.section-head.split h2 { font-size: clamp(28px, 3.4vw, 40px); text-wrap: balance; }
+.section-head.split h2 { font-size: clamp(28px, 3vw, 36px); text-wrap: balance; }
 .section-head.split .eyebrow { margin-bottom: 18px; }
 .section-head.split .hero-cta { margin-top: 28px; }
 .sh-body p { margin-top: 0; font-size: 16.5px; line-height: 1.7; }
@@ -278,16 +278,31 @@ h1 {
 .card code { color: var(--accent); background: rgba(52, 211, 153, 0.1); padding: 1px 6px; border-radius: 5px; font-size: 13px; }
 /* The collapsible question list on /pricing and the long feature list on the home page: a bordered
    row per item, closed by default, with the accent color marking what is open. The feature list
-   runs two columns, each item at its own height, so opening one never stretches its neighbor. */
+   runs three columns down to tablet width, so its twenty-one items fill seven full rows with no card
+   left alone on the last one, and one column below that. Each item keeps its own height, so opening one never
+   stretches its neighbor. */
 .faq { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-.more { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; align-items: start; margin-top: 18px; }
+.more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; align-items: start; margin-top: 28px; }
+@media (max-width: 860px) { .more { grid-template-columns: 1fr; } }
 .faq details, .more details {
 	border: 1px solid var(--border); border-radius: var(--radius);
 	background: var(--surface); padding: 4px 20px; transition: border-color 0.2s, background 0.2s;
 }
-.more details:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .more details:hover, .more details[open] { border-color: var(--border-2); background: var(--surface-2); }
 .faq summary, .more summary { cursor: pointer; padding: 14px 0; font-weight: 600; font-family: "Space Grotesk", sans-serif; font-size: 15.5px; }
+/* Every closed feature is the same height whether its title takes one line or two, so the grid
+   reads as even rows. The marker is drawn here rather than by the browser so the title can sit
+   centered beside it. */
+.more summary {
+	list-style: none; display: flex; align-items: center; gap: 10px; min-height: 70px;
+	font-size: 15px; line-height: 1.35; text-wrap: balance;
+}
+.more summary::-webkit-details-marker { display: none; }
+.more summary::before {
+	content: ""; flex: none; width: 0; height: 0; border-style: solid; border-width: 5px 0 5px 8px;
+	border-color: transparent transparent transparent var(--accent); transition: transform 0.15s;
+}
+.more details[open] summary::before { transform: rotate(90deg); }
 .faq summary::marker, .faq summary::-webkit-details-marker,
 .more summary::marker, .more summary::-webkit-details-marker { color: var(--accent); }
 .faq details[open] summary, .more details[open] summary { color: var(--accent); }
@@ -694,16 +709,15 @@ h1 {
    comparison table sits inside the table's frame, so it takes the cells' padding and the frame's
    full width rather than a narrow column against the left border. */
 .hero-shot { align-self: center; }
-/* A split title sits level with the middle of the text beside it, so a short title never strands
-   itself at the top of a tall column. */
+/* A split title starts level with the first line of the text beside it and stays in view while
+   that text scrolls past. Centered on a tall column it left a blank band above and below the
+   title, which read as a hole in the page rather than a layout. */
 @media (min-width: 900px) {
-	.section-head.split .sh-title { align-self: center; }
-	/* The proof section's text ends in one long paragraph that pulls its middle low, so its title
-	   sits a little above center to read as level. */
-	#proof .section-head.split:not(.sub) .sh-title { transform: translateY(-48px); }
+	.section-head.split .sh-title { align-self: start; position: sticky; top: 104px; }
 }
 /* Keep a lone word off the last line of a paragraph. */
 p { text-wrap: pretty; }
+h1, h2, h3 { text-wrap: balance; }
 .table-wrap .compare-note { margin: 0; padding: 16px 18px 18px; max-width: none; border-top: 1px solid var(--border); }
 @media (max-width: 899px) {
 	.table-wrap .compare-note { padding: 16px 0 0; border-top: none; }

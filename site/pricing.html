@@ -69,6 +69,15 @@
 		/* "From" sits with the cadence, not the figure, so the number stays the thing you read. */
 		.tier-price .from { color: var(--muted); font-size: 14px; align-self: center; }
 		.tier-sub { color: var(--muted); font-size: 13px; }
+		/* The fleet bands read as a small table, one band per row with its price lined up on the right,
+		   rather than four prices run together in a sentence. */
+		.bands-title { margin-top: 14px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+		.bands { margin: 8px 0 10px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+		.bands div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; font-size: 13.5px; }
+		.bands div + div { border-top: 1px solid var(--border); }
+		.bands dt { color: var(--muted); }
+		.bands dd { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+		.tier-body .fineprint { font-size: 13.5px; color: var(--muted); line-height: 1.6; margin-top: 12px; }
 		/* The lede sits directly under a card's headline and carries its precise claim. */
 		.tier-lede { color: var(--text); font-size: 13.5px; line-height: 1.55; margin-top: 8px; }
 		.tier-payoff {
@@ -287,7 +296,9 @@
 						<p class="tier-for">The audit is a command, not a quarter.</p>
 						<p class="tier-lede">One command, <code>switchtender audit report</code>, renders the period's change register from the runs that actually happened: who asked for each change, the decision the chain recorded over it, its risk grade, and how it ended. That is the change-management evidence a SOC 2 CC8.1 or ISO/IEC 27001 A.8.32 review samples from.</p>
 						<div class="tier-price"><b>$7,500</b><span class="cadence">per year, flat per org</span></div>
-						<p class="tier-sub">By fleet band: <b>$7,500</b> to 500 hosts &middot; <b>$15,000</b> to 1,000 &middot; <b>$30,000</b> to 2,500 &middot; <b>$45,000</b> unlimited. Self-reported at renewal: no telemetry, no seat counting, no usage audit.</p>
+						<p class="bands-title">By fleet band</p>
+						<dl class="bands"><div><dt>Up to 500 hosts</dt><dd>$7,500</dd></div><div><dt>Up to 1,000 hosts</dt><dd>$15,000</dd></div><div><dt>Up to 2,500 hosts</dt><dd>$30,000</dd></div><div><dt>Unlimited hosts</dt><dd>$45,000</dd></div></dl>
+						<p class="tier-sub">Self-reported at renewal: no telemetry, no seat counting, no usage audit.</p>
 						<a class="btn" href="mailto:licensing@switchtender.com?subject=SwitchTender%20Team%20trial&body=Org%20name%3A%0AFleet%20band%20(500%2F1000%2F2500%2Funlimited)%3A%0AComing%20from%20(AWX%2FAAP%2FSemaphore%2FRundeck%2Fother)%3A%0A">Start a 30-day trial</a>
 						<a class="ghost" href="mailto:licensing@switchtender.com?subject=Buy%20SwitchTender%20Team">Buy Team</a>
 					</div>
