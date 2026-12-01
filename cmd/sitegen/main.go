@@ -121,7 +121,7 @@ func run() error {
 		if err := tmpl.Execute(&buf, map[string]any{
 			"Title": p.Title, "Content": p.Content, "Pages": sidebarFor(slug, slugs),
 			"Description": p.Description, "Canonical": canonicalFor(slug),
-			"HeadExtra": p.HeadExtra,
+			"HeadExtra": p.HeadExtra, "Nav": docsNav(),
 		}); err != nil {
 			return err
 		}
@@ -572,6 +572,11 @@ func writeEntityPages() (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	tools, err := filepath.Glob(filepath.Join("site", "*", "index.html"))
+	if err != nil {
+		return 0, err
+	}
+	paths = append(paths, tools...)
 	entity := "\n\t" + string(marshalSchema(switchtenderEntity())) + "\n\t"
 	changed := 0
 	for _, path := range paths {
@@ -580,7 +585,11 @@ func writeEntityPages() (int, error) {
 			return 0, err
 		}
 		text := string(src)
-		updated, err := fillMarkers(path, text, entityOpen, entityClose, entity)
+		updated, err := fillChrome(path, text)
+		if err != nil {
+			return 0, err
+		}
+		updated, err = fillMarkers(path, updated, entityOpen, entityClose, entity)
 		if err != nil {
 			return 0, err
 		}
@@ -710,18 +719,10 @@ const layout = `<!DOCTYPE html>
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="/docs.css?v=3">
+	<link rel="stylesheet" href="/docs.css?v=4">
 </head>
 <body>
-	<header class="dnav">
-		<a class="brand" href="/"><img src="/assets/logo-train-tracks-dark.png" alt="SwitchTender" class="brand-train"><span class="brand-word">SwitchTender</span></a>
-		<span class="dnav-tag">Docs</span>
-		<nav class="dnav-links">
-			<a href="/">Home</a>
-			<a href="/#compare">Compare</a>
-			<a href="https://github.com/kordloom/switchtender">GitHub</a>
-		</nav>
-	</header>
+{{.Nav}}
 	<div class="dshell">
 		<aside class="dside">
 			<nav>
@@ -733,7 +734,7 @@ const layout = `<!DOCTYPE html>
 		</main>
 	</div>
 	<div class="foot-legal" style="text-align:center;margin:26px auto 34px;font-size:12px;opacity:.75">SwitchTender&trade; is a trademark of KordLoom LLC. Copyright 2026 KordLoom LLC.</div>
-	<script>document.addEventListener("click",e=>{const a=e.target.closest(".dside a");if(a)document.querySelector(".dside")?.classList.remove("open")});</script>
+	<script>document.addEventListener("click",e=>{const a=e.target.closest(".dside a");if(a)document.querySelector(".dside")?.classList.remove("open")});const nav=document.getElementById("nav"),tg=document.getElementById("nav-toggle");tg?.addEventListener("click",()=>tg.setAttribute("aria-expanded",nav.classList.toggle("open")));</script>
 </body>
 </html>
 `
