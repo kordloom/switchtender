@@ -300,8 +300,10 @@ func TestNoPageQuotesTheOldProPrice(t *testing.T) {
 func TestTheMigrationDifferencesFollowTheTeamBands(t *testing.T) {
 	t.Parallel()
 	page := readFlat(t, "site/pricing.html")
-	m := regexp.MustCompile(`\$([\d,]+)</b> to 500 hosts &middot; <b>\$([\d,]+)</b> to 1,000 &middot; ` +
-		`<b>\$([\d,]+)</b> to 2,500 &middot; <b>\$([\d,]+)</b> unlimited`).FindStringSubmatch(page)
+	m := regexp.MustCompile(`<dt>Up to 500 hosts</dt><dd>\$([\d,]+)</dd></div>` +
+		`<div><dt>Up to 1,000 hosts</dt><dd>\$([\d,]+)</dd></div>` +
+		`<div><dt>Up to 2,500 hosts</dt><dd>\$([\d,]+)</dd></div>` +
+		`<div><dt>Unlimited hosts</dt><dd>\$([\d,]+)</dd></div>`).FindStringSubmatch(page)
 	if m == nil {
 		t.Fatal("could not find the Team bands on the pricing page")
 	}

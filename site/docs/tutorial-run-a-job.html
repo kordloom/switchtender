@@ -45,18 +45,32 @@
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="/docs.css?v=3">
+	<link rel="stylesheet" href="/docs.css?v=4">
 </head>
 <body>
-	<header class="dnav">
-		<a class="brand" href="/"><img src="/assets/logo-train-tracks-dark.png" alt="SwitchTender" class="brand-train"><span class="brand-word">SwitchTender</span></a>
-		<span class="dnav-tag">Docs</span>
-		<nav class="dnav-links">
-			<a href="/">Home</a>
-			<a href="/#compare">Compare</a>
-			<a href="https://github.com/kordloom/switchtender">GitHub</a>
-		</nav>
+
+	<header class="nav" id="nav">
+		<div class="wrap nav-inner">
+			<a class="brand" href="/" aria-label="SwitchTender home"><img src="/assets/logo-train-tracks-dark.png" alt="SwitchTender" class="brand-train"><span class="brand-word">SwitchTender</span></a>
+			<nav class="nav-links" aria-label="Main">
+				<a href="/#proof">Proof</a>
+				<a href="/#migrate">Migrate</a>
+				<a href="/#features">Features</a>
+				<a href="/#compare">Compare</a>
+				<a href="/pricing">Pricing</a>
+				<a href="/agents">Agents</a>
+				<a href="/docs/" aria-current="page">Docs</a>
+			</nav>
+			<div class="nav-cta">
+				<a class="ghost" href="https://github.com/kordloom/switchtender">GitHub</a>
+				<a class="btn" href="/get-started">Get started</a>
+			</div>
+			<button class="nav-toggle" id="nav-toggle" aria-label="Menu" aria-controls="nav" aria-expanded="false">
+				<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="7" x2="21" y2="7"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="17" x2="21" y2="17"/></svg>
+			</button>
+		</div>
 	</header>
+	
 	<div class="dshell">
 		<aside class="dside">
 			<nav>
@@ -97,6 +111,6 @@ split it. See the <a href="/docs/api">HTTP API</a> for every field.</p>
 		</main>
 	</div>
 	<div class="foot-legal" style="text-align:center;margin:26px auto 34px;font-size:12px;opacity:.75">SwitchTender&trade; is a trademark of KordLoom LLC. Copyright 2026 KordLoom LLC.</div>
-	<script>document.addEventListener("click",e=>{const a=e.target.closest(".dside a");if(a)document.querySelector(".dside")?.classList.remove("open")});</script>
+	<script>document.addEventListener("click",e=>{const a=e.target.closest(".dside a");if(a)document.querySelector(".dside")?.classList.remove("open")});const nav=document.getElementById("nav"),tg=document.getElementById("nav-toggle");tg?.addEventListener("click",()=>tg.setAttribute("aria-expanded",nav.classList.toggle("open")));</script>
 </body>
 </html>
