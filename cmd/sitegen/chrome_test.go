@@ -110,3 +110,29 @@ func TestFillChromeReplacesOnlyBetweenMarkers(t *testing.T) {
 		})
 	}
 }
+
+// inlineScript matches a script element with no src attribute that is not JSON-LD data.
+var inlineScript = regexp.MustCompile(`<script(?:\s+(?:type="(?:text/javascript|module)"|defer|async))*\s*>`)
+
+// TestNoPageRunsAnInlineScript guards the Content-Security-Policy in site/_headers, which allows
+// scripts only from the site itself: an inline script ships, and then silently does nothing.
+func TestNoPageRunsAnInlineScript(t *testing.T) {
+	headers, err := os.ReadFile(filepath.Join("..", "..", "site", "_headers"))
+	if err != nil {
+		t.Fatalf("ReadFile(_headers) error = %v", err)
+	}
+	directive := regexp.MustCompile(`script-src ([^;]+)`).FindSubmatch(headers)
+	if directive == nil || strings.Contains(string(directive[1]), "'unsafe-inline'") {
+		t.Fatalf("_headers script-src = %q, want one that blocks inline scripts; revisit this test", directive)
+	}
+	pages := append(navPages(t), filepath.Join("..", "..", "site", "404.html"))
+	for _, page := range pages {
+		body, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatalf("ReadFile(%s) error = %v", page, err)
+		}
+		if loc := inlineScript.FindIndex(body); loc != nil {
+			t.Errorf("%s has an inline script at byte %d, which the CSP blocks; move it to a file", page, loc[0])
+		}
+	}
+}
