@@ -148,6 +148,13 @@ func init() {
 // runWorker leases and executes runs until interrupted.
 func runWorker(cmd *cobra.Command, _ []string) error {
 	workerDB = dbFromEnv(cmd, workerDB)
+	// A build without the worker daemon refuses before anything else, so a Community worker says
+	// only that, with no startup warnings ahead of it. It is a fact of the binary, so nothing is
+	// read and nothing can fail first. A build that carries the daemon protects the process and
+	// checks its settings before it reads the license, below.
+	if !license.Carried(license.FeatureWorkers) {
+		return license.Absent(license.FeatureWorkers)
+	}
 	log, err := logutil.New()
 	if err != nil {
 		return fmt.Errorf("init logger: %w", err)

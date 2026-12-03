@@ -90,6 +90,7 @@ func TestWorkerKeyCommandsRefuseWhatTheyCannotTrust(t *testing.T) {
 		Args       []string
 		WantStderr string
 		SkipOn     string
+		Env        []string
 	}{{ // Test 0: key new needs a file to write.
 		Name: "no out", Args: []string{"worker", "key", "new"}, WantStderr: "--out",
 	}, { // Test 1: A key file another account can read is refused.
@@ -98,13 +99,14 @@ func TestWorkerKeyCommandsRefuseWhatTheyCannotTrust(t *testing.T) {
 	}, { // Test 2: A delivery key on a worker that leases from a database has nothing to open.
 		Name: "no server", Args: []string{"worker", "--delivery-key", loose},
 		WantStderr: "--delivery-key opens secrets a control node seals to a relay worker",
+		Env:        []string{carryWorkersEnv},
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d %s", testNum, test.Name), func(t *testing.T) {
 			if runtime.GOOS == test.SkipOn {
 				t.Skip("this platform keeps no POSIX mode bits")
 			}
-			_, errOut, code := runCLI(t, test.Args...)
+			_, errOut, code := runCLIEnv(t, test.Env, test.Args...)
 			if code == 0 {
 				t.Fatalf("%v succeeded, want a refusal", test.Args)
 			}

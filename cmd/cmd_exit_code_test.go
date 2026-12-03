@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+
+	"github.com/kordloom/switchtender/internal/license"
 )
 
 // executeArgsEnv names the environment variable that turns a re-executed copy of this test binary
@@ -19,6 +21,14 @@ const executeArgsEnv = "SWITCHTENDER_TEST_EXECUTE_ARGS"
 // argument containing a space, a comma, or a newline still arrives as one argument.
 const executeArgsSep = "\x1f"
 
+// carryFeaturesEnv names the environment variable that marks paid features as carried in a
+// re-executed CLI, comma separated, so a child reaches the code a paid build runs past the
+// Community refusal.
+const carryFeaturesEnv = "SWITCHTENDER_TEST_CARRY"
+
+// carryWorkersEnv is the child environment entry that marks the worker daemon as carried.
+const carryWorkersEnv = carryFeaturesEnv + "=" + string(license.FeatureWorkers)
+
 // TestMain runs the ordinary test suite, unless the process was started as the CLI-under-test, in
 // which case it hands control to Execute and never returns.
 func TestMain(m *testing.M) {
@@ -28,6 +38,11 @@ func TestMain(m *testing.M) {
 			args = append(args, strings.Split(raw, executeArgsSep)...)
 		}
 		os.Args = args
+		if carry := os.Getenv(carryFeaturesEnv); carry != "" {
+			for _, f := range strings.Split(carry, ",") {
+				license.Carry(license.Feature(f))
+			}
+		}
 		// Execute always ends the process, so nothing after this line runs.
 		Execute(nil)
 	}
@@ -58,9 +73,16 @@ func warmCommandTree(c *cobra.Command) {
 // path cannot write into the repository.
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
+	return runCLIEnv(t, nil, args...)
+}
+
+// runCLIEnv is runCLI with env added to the child's environment.
+func runCLIEnv(t *testing.T, env []string, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
 	child := exec.Command(os.Args[0])
 	child.Dir = t.TempDir()
-	child.Env = append(os.Environ(), executeArgsEnv+"="+strings.Join(args, executeArgsSep))
+	child.Env = append(os.Environ(), env...)
+	child.Env = append(child.Env, executeArgsEnv+"="+strings.Join(args, executeArgsSep))
 	var out, errOut strings.Builder
 	child.Stdout, child.Stderr = &out, &errOut
 	err := child.Run()

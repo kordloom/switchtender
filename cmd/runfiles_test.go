@@ -48,6 +48,7 @@ func TestServeAndWorkerRefuseAnUnsafeRunFilesRoot(t *testing.T) {
 			setString(t, &serveDB, tempDB(t))
 			setString(t, &workerDB, tempDB(t))
 			setString(t, &runFilesDir, link)
+			carryWorkers(t)
 			err := test.Run()
 			if !errors.Is(err, runfiles.ErrUnsafeRoot) || !strings.Contains(err.Error(), link) {
 				t.Fatalf("%s: error = %v, want the linked root refused by name", test.Name, err)
@@ -76,7 +77,8 @@ func TestContainerRunFilesSizeAcceptsTmpfsSizes(t *testing.T) {
 // TestServeAndWorkerTurnOffCoreDumpsFirst proves both executors turn off core dumps as they start,
 // before anything else can fail, in a child process of their own since the change is for good. The
 // coredump package proves what Disable does to a process and the tools it starts. This proves serve
-// and worker call it: each reports it, then refuses a relative run files directory.
+// and worker call it: each reports it, then refuses a relative run files directory. The child
+// carries the worker daemon, as a paid build does, since a Community worker refuses ahead of it.
 func TestServeAndWorkerTurnOffCoreDumpsFirst(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no core limit to turn off")
@@ -84,7 +86,8 @@ func TestServeAndWorkerTurnOffCoreDumpsFirst(t *testing.T) {
 	for testNum, command := range []string{"serve", "worker"} {
 		t.Run(fmt.Sprintf("test %d %s", testNum, command), func(t *testing.T) {
 			t.Parallel()
-			_, stderr, code := runCLI(t, command, "--runfiles-dir", "relative/runfiles")
+			_, stderr, code := runCLIEnv(t, []string{carryWorkersEnv}, command, "--runfiles-dir",
+				"relative/runfiles")
 			if code == 0 {
 				t.Fatalf("%s started with a relative run files directory", command)
 			}
