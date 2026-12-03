@@ -197,8 +197,8 @@ var landingURLs = []string{
 	"https://switchtender.com/terms",
 	"https://switchtender.com/procurement",
 	"https://switchtender.com/refund",
-	"https://switchtender.com/verify",
-	"https://switchtender.com/assess",
+	"https://switchtender.com/verify/",
+	"https://switchtender.com/assess/",
 }
 
 // writeSitemap emits site/sitemap.xml covering the landing pages and every docs page, so crawlers
