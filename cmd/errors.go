@@ -37,3 +37,7 @@ var errForeignIdentity = errors.New("the signing key belongs to a different inst
 // errEmptyPin is returned when a pin flag was given with no value, so the check it asked for would
 // silently not happen.
 var errEmptyPin = errors.New("an empty key pin was given")
+
+// errAddrTaken is returned when another server already answers at the address a command would
+// listen on.
+var errAddrTaken = errors.New("address already in use")
