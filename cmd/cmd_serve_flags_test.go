@@ -258,6 +258,10 @@ func TestServeRefusesSingleSignOnWithoutALicense(t *testing.T) {
 				t.Errorf("%s: runServe() error = %v, want the sign-on gate rather than some later "+
 					"failure", test.Name, err)
 			}
+			if _, serr := os.Stat(serveDB); !errors.Is(serr, os.ErrNotExist) {
+				t.Errorf("%s: refused start left a database at %s (stat error %v); the gate must "+
+					"come before the database is created", test.Name, serveDB, serr)
+			}
 		})
 	}
 }
