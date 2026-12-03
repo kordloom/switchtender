@@ -47,7 +47,8 @@ run it:
 It downloads ansible-core 2.21.4 from PyPI, checks every file against a hash the binary carries, and
 installs it into `ansible/` beside `switchtender.db`, where the server finds it with no restart.
 That release needs Python 3.12 to 3.14. On Python 3.11 add `--version 2.19`, and on 3.10
-`--version 2.17`. The `python3` macOS ships is 3.9, so install a newer Python there first. Debian
+`--version 2.17`. The `python3` macOS ships is 3.9, so install one there first with
+`brew install python@3.14`. Homebrew's plain `python` is now 3.15, which this release refuses. Debian
 and Ubuntu package the `venv` module separately, such as `python3.12-venv`, and the install names
 the package when it is missing. The directory and every directory above it must be writable only by
 that account or root, or the install refuses it. [Managed Ansible runtime](ansible-runtime.md)

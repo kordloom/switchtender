@@ -44,14 +44,15 @@ func TestEveryLandingPageIsListed(t *testing.T) {
 		}
 		// The sitemap names a page by its extensionless path, and the home page by the empty slug.
 		// A page is a file or a directory holding index.html, which is how the in-browser tools are
-		// served, so skipping directories would leave those pages free to go missing unseen.
+		// served, so skipping directories would leave those pages free to go missing unseen. A
+		// directory is listed with its trailing slash, the address it answers on without a redirect.
 		var slug string
 		switch {
 		case e.IsDir():
 			if _, err := os.Stat(filepath.Join("..", "..", "site", name, "index.html")); err != nil {
 				continue
 			}
-			slug = name
+			slug = name + "/"
 		case strings.HasSuffix(name, ".html"):
 			slug = strings.TrimSuffix(name, ".html")
 			if slug == "index" {

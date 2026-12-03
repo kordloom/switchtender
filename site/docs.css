@@ -117,13 +117,17 @@ code, pre { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, 
 
 /* Responsive */
 @media (max-width: 900px) {
-	.dshell { grid-template-columns: 1fr; gap: 0; }
+	.dshell { grid-template-columns: minmax(0, 1fr); gap: 0; }
 	.dside {
 		position: static; height: auto; overflow: visible; padding: 16px 0;
 		border-bottom: 1px solid var(--border); margin-bottom: 8px;
 	}
-	.dside nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-	.dside a { border-left: 0; font-size: 13px; padding: 6px 10px; border: 1px solid var(--border); }
+	.dside nav {
+		flex-direction: row; flex-wrap: nowrap; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain;
+		scrollbar-width: none; mask-image: linear-gradient(90deg, #000 85%, transparent);
+	}
+	.dside nav::-webkit-scrollbar { display: none; }
+	.dside a { flex: none; white-space: nowrap; border-left: 0; font-size: 13px; padding: 6px 10px; border: 1px solid var(--border); }
 	.dside a.active { border-color: var(--accent); }
 	.dcontent { padding: 20px 0 72px; }
 }

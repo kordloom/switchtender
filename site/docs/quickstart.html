@@ -45,7 +45,7 @@
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 	<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-	<link rel="stylesheet" href="/docs.css?v=4">
+	<link rel="stylesheet" href="/docs.css?v=5">
 </head>
 <body>
 
@@ -111,7 +111,8 @@ run it:</p>
 <p>It downloads ansible-core 2.21.4 from PyPI, checks every file against a hash the binary carries, and
 installs it into <code>ansible/</code> beside <code>switchtender.db</code>, where the server finds it with no restart.
 That release needs Python 3.12 to 3.14. On Python 3.11 add <code>--version 2.19</code>, and on 3.10
-<code>--version 2.17</code>. The <code>python3</code> macOS ships is 3.9, so install a newer Python there first. Debian
+<code>--version 2.17</code>. The <code>python3</code> macOS ships is 3.9, so install one there first with
+<code>brew install python@3.14</code>. Homebrew's plain <code>python</code> is now 3.15, which this release refuses. Debian
 and Ubuntu package the <code>venv</code> module separately, such as <code>python3.12-venv</code>, and the install names
 the package when it is missing. The directory and every directory above it must be writable only by
 that account or root, or the install refuses it. <a href="/docs/ansible-runtime">Managed Ansible runtime</a>
@@ -330,6 +331,6 @@ are the only copy of the audit chain and the identity that signs it.</p>
 		</main>
 	</div>
 	<div class="foot-legal" style="text-align:center;margin:26px auto 34px;font-size:12px;opacity:.75">SwitchTender&trade; is a trademark of KordLoom LLC. Copyright 2026 KordLoom LLC.</div>
-	<script src="/docs.js?v=1" defer></script>
+	<script src="/docs.js?v=2" defer></script>
 </body>
 </html>
