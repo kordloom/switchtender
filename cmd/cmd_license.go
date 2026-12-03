@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -100,10 +101,9 @@ var (
 // still verifies, because the band is informational, but no new one is signed.
 var mintBands = []string{"500", "1000", "2500", "unlimited"}
 
-// proBand is the one band Pro is sold at. The pricing page offers Pro to 500 hosts and nothing
-// larger, and a Pro customer whose fleet outgrows it moves to Team, so a Pro license naming any
-// other band is one the product does not sell.
-const proBand = "500"
+// proStep is the host step Pro is sold in. The pricing page prices Pro at $500 a year for each 500
+// hosts, so a Pro license names a whole number of steps and never a Team band such as unlimited.
+const proStep = 500
 
 // licenseMintCmd signs a license. Hidden: it is the issuer's tool, useless without the private key,
 // which never ships in a release.
@@ -163,6 +163,12 @@ func validateMint() error {
 		mintTier != license.TierEnterprise {
 		return fmt.Errorf("tier %q is not pro, team, or enterprise", mintTier)
 	}
+	if mintTier == license.TierPro {
+		if n, err := strconv.Atoi(mintHosts); err != nil || n < proStep || n%proStep != 0 {
+			return fmt.Errorf("hosts %q is not a step Pro is sold in: Pro is sold in steps of %d "+
+				"hosts, such as %d or %d", mintHosts, proStep, proStep, 3*proStep)
+		}
+	}
 	var band bool
 	for _, b := range mintBands {
 		if mintHosts == b {
@@ -170,13 +176,9 @@ func validateMint() error {
 			break
 		}
 	}
-	if !band {
+	if !band && mintTier != license.TierPro {
 		return fmt.Errorf("hosts %q is not a published band: %s",
 			mintHosts, strings.Join(mintBands, ", "))
-	}
-	if mintTier == license.TierPro && mintHosts != proBand {
-		return fmt.Errorf("hosts %q is not a band Pro is sold at: Pro is sold at the %s band, and "+
-			"a larger fleet is Team", mintHosts, proBand)
 	}
 	if err := validateAddons(); err != nil {
 		return err

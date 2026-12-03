@@ -58,7 +58,7 @@ refusal is not a wall: a second switchtender serve on the same PostgreSQL databa
 capacity, and that is free. The paid part is the relay, worker --server, which runs a worker inside
 a network the control node cannot reach.
 
-Pro, at $500 a year flat per organization to 500 hosts, adds directory sign-in (OIDC, SAML,
+Pro, at $500 a year per organization for each 500 hosts, adds directory sign-in (OIDC, SAML,
 LDAP, and JWT, with just-in-time provisioning, and group-to-role mapping on all but OIDC), and deny
 rules and risk and reversibility floors.
 

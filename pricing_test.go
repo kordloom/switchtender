@@ -229,34 +229,34 @@ func TestProReadsTheSameEverywhere(t *testing.T) {
 	t.Parallel()
 	card := tierCard(t, readFlat(t, "site/pricing.html"), "Pro")
 	price := findOne(t, `<div class="tier-price"><b>\$([\d,]+)</b>`, card, "the Pro price")
-	hosts := findOne(t, `To ([\d,]+) hosts\.`, card, "the Pro host limit")
-	mint := findOne(t, `const proBand = "(\d+)"`, readFlat(t, "cmd/cmd_license.go"), "proBand")
+	hosts := findOne(t, `for each ([\d,]+) hosts, per organization\.`, card, "the Pro host step")
+	mint := findOne(t, `const proStep = (\d+)`, readFlat(t, "cmd/cmd_license.go"), "proStep")
 	if diff := cmp.Diff(strings.ReplaceAll(hosts, ",", ""), mint); diff != "" {
-		t.Errorf("the mint signs Pro at a band the pricing page does not sell (-page +mint):\n%s", diff)
+		t.Errorf("the mint signs Pro in a host step the pricing page does not sell (-page +mint):\n%s", diff)
 	}
 	tests := []struct {
 		File    string
 		Pattern string
 	}{{ // Test 0: The license text.
-		File: "LICENSING.md", Pattern: `Pro, at \$(?P<price>[\d,]+) a year flat per organization to (?P<hosts>[\d,]+) hosts`,
+		File: "LICENSING.md", Pattern: `Pro, at \$(?P<price>[\d,]+) a year per organization for each (?P<hosts>[\d,]+) hosts`,
 	}, { // Test 1: The README.
 		File: "README.md", Pattern: `reversibility floors at \$(?P<price>[\d,]+) a year`,
 	}, { // Test 2: The comparison doc's sign-in row.
 		File: "docs/comparison.md", Pattern: `SwitchTender prices its Pro tier at \$(?P<price>[\d,]+) a year`,
 	}, { // Test 3: The comparison doc's tier row.
-		File: "docs/comparison.md", Pattern: `Pro \$(?P<price>[\d,]+) a year to (?P<hosts>[\d,]+) hosts`,
+		File: "docs/comparison.md", Pattern: `Pro \$(?P<price>[\d,]+) a year per (?P<hosts>[\d,]+) hosts`,
 	}, { // Test 4: The AAP comparison table.
-		File: "site/aap-alternative.html", Pattern: `Pro, \$(?P<price>[\d,]+)/yr`,
+		File: "site/aap-alternative.html", Pattern: `Pro, from \$(?P<price>[\d,]+)/yr`,
 	}, { // Test 5: The Ascender comparison table.
-		File: "site/ascender-alternative.html", Pattern: `Pro, \$(?P<price>[\d,]+)/yr`,
+		File: "site/ascender-alternative.html", Pattern: `Pro, from \$(?P<price>[\d,]+)/yr`,
 	}, { // Test 6: The AWX comparison table.
-		File: "site/awx-alternative.html", Pattern: `Pro, \$(?P<price>[\d,]+)/yr`,
+		File: "site/awx-alternative.html", Pattern: `Pro, from \$(?P<price>[\d,]+)/yr`,
 	}, { // Test 7: The AWX page's sign-in paragraph.
 		File: "site/awx-alternative.html", Pattern: `unlocked by Pro at \$(?P<price>[\d,]+) a year`,
 	}, { // Test 8: The Semaphore comparison.
-		File: "site/semaphore-alternative.html", Pattern: `SwitchTender at \$(?P<price>[\d,]+) a year for up to (?P<hosts>[\d,]+) hosts`,
+		File: "site/semaphore-alternative.html", Pattern: `SwitchTender at \$(?P<price>[\d,]+) a year per (?P<hosts>[\d,]+) hosts`,
 	}, { // Test 9: The summary AI assistants read.
-		File: "site/llms.txt", Pattern: `Pro \$(?P<price>[\d,]+)/year to (?P<hosts>[\d,]+) hosts`,
+		File: "site/llms.txt", Pattern: `Pro \$(?P<price>[\d,]+)/year per (?P<hosts>[\d,]+) hosts`,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -445,8 +445,8 @@ func TestPricingSurfacesDescribeThePaidBuild(t *testing.T) {
 		WantPhrase: "The paid build, unlocked by a signed license file the product verifies offline.",
 	}, { // Test 5: The migration page names the paid build.
 		File: "site/awx-alternative.html",
-		WantPhrase: "SwitchTender ships all three in the paid build, unlocked by Pro at $500 a year, " +
-			"flat per organization.",
+		WantPhrase: "SwitchTender ships all three in the paid build, unlocked by Pro at $500 a year " +
+			"per 500 hosts.",
 	}, { // Test 6: PostgreSQL and HA are Community in the README.
 		File:       "README.md",
 		WantPhrase: "PostgreSQL, including active-active HA on it, is Community.",
