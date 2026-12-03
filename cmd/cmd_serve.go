@@ -1010,17 +1010,27 @@ func notificationSealerOf(sealer *credential.Sealer) notification.Sealer {
 	return sealer
 }
 
-// openBundle opens the stores for the --db value: a postgres:// or postgresql:// DSN selects the
-// PostgreSQL backend, anything else is a SQLite file path.
+// openBundle loads the license for the --db value and opens its stores.
 func openBundle(db string) (storeBundle, error) {
-	// The license loads here, before the store opens, so init, import, the server, and the workers
-	// all read the same answer from one place. A file that does not verify is loud and non-fatal: broken
-	// licensing fails toward Community, never toward a command that will not run.
+	loadLicense(db)
+	return openStore(db)
+}
+
+// loadLicense reads the license beside the --db value into the process. It runs before the store
+// opens, so init, import, the server, and the workers all read the same answer from one place. A
+// file that does not verify is loud and non-fatal: broken licensing fails toward Community, never
+// toward a command that will not run.
+func loadLicense(db string) {
 	if lic, lerr := license.Load(license.PathFor(db)); lerr != nil {
 		fmt.Fprintln(os.Stderr, "license file did not verify, running Community: "+lerr.Error())
 	} else if lic != nil {
 		license.Set(lic)
 	}
+}
+
+// openStore opens the stores for the --db value: a postgres:// or postgresql:// DSN selects the
+// PostgreSQL backend, anything else is a SQLite file path.
+func openStore(db string) (storeBundle, error) {
 	if isPostgresDSN(db) {
 		return pgstore.Open(db)
 	}
@@ -1223,6 +1233,38 @@ func disableExternalAuth() {
 	serveLDAPURL = ""
 	serveSAMLIDPMetadataURL = ""
 	serveJWTJWKSURL = ""
+}
+
+// gateDirectorySignIn refuses directory sign-in the process holds no license for. SSO is configured
+// explicitly by flag, so a missing license here is a misconfiguration worth refusing at startup with
+// one line, not a silently unauthenticated directory.
+//
+// A LAPSED license is the other case, and it is the one the pricing page makes a promise about: a
+// lapsed license takes nothing, and directory sign-in falls back to local accounts once the server
+// next starts. Refusing to start broke
+// that promise in the worst possible way, by taking a working install offline on the day its
+// renewal slipped. Falling back is not a loosening either: local accounts are how every Community
+// install authenticates, so the install keeps enforcing, just not through the directory. It is
+// said loudly, once, because an operator has to know why their users are suddenly signing in
+// differently.
+func gateDirectorySignIn(log *zap.Logger) error {
+	if !externalAuthConfigured() {
+		return nil
+	}
+	aerr := license.Allow(license.FeatureSSO)
+	if aerr == nil {
+		return nil
+	}
+	lic := license.Current()
+	if lic == nil || !lic.Expired(time.Now()) {
+		return aerr
+	}
+	log.Warn("the license for directory sign-in lapsed on " + lic.Claims.Expires +
+		", so single sign-on is off and this install is signing in with local accounts. " +
+		"Everything else keeps working. Renew to turn the directory back on: " +
+		"https://switchtender.com/pricing")
+	disableExternalAuth()
+	return nil
 }
 
 // checkJWTAudience refuses bearer JWT sign-in that names no audience. An issuer usually mints
@@ -1488,6 +1530,13 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	if err := checkServeChoices(); err != nil {
 		return err
 	}
+	// The license is read and directory sign-in gated before the run files directory is prepared
+	// or the database is touched, so a refused start leaves nothing behind, least of all a new
+	// empty database announced as if the server were about to serve it.
+	loadLicense(serveDB)
+	if err := gateDirectorySignIn(log); err != nil {
+		return err
+	}
 	runFiles, runFilesReport, err := prepareRunFiles(log)
 	if err != nil {
 		return err
@@ -1516,7 +1565,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	server.SetTrustedProxies(proxies)
 	server.SetClientIPHeader(serveClientIPHeader)
 
-	bundle, err := openBundle(serveDB)
+	bundle, err := openStore(serveDB)
 	if err != nil {
 		return fmt.Errorf("open store: %w", err)
 	}
@@ -1527,29 +1576,6 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		if !license.PaidBuild() {
 			log.Warn("licensed: this is the Community build, so the license unlocks nothing " +
 				"here: paid features need the paid build")
-		}
-	}
-	// SSO is configured explicitly by flag, so a missing license here is a misconfiguration worth
-	// refusing at startup with one line, not a silently unauthenticated directory.
-	//
-	// A LAPSED license is the other case, and it is the one the pricing page makes a promise about:
-	// "a lapsed license takes nothing: sign-in falls back to local accounts". Refusing to start
-	// broke that promise in the worst possible way, by taking a working install offline on the day
-	// its renewal slipped. Falling back is not a loosening either: local accounts are how every
-	// Community install authenticates, so the install keeps enforcing, just not through the
-	// directory. It is said loudly, once, because an operator has to know why their users are
-	// suddenly signing in differently.
-	if externalAuthConfigured() {
-		if aerr := license.Allow(license.FeatureSSO); aerr != nil {
-			lic := license.Current()
-			if lic == nil || !lic.Expired(time.Now()) {
-				return aerr
-			}
-			log.Warn("the license for directory sign-in lapsed on " + lic.Claims.Expires +
-				", so single sign-on is off and this install is signing in with local accounts. " +
-				"Everything else keeps working. Renew to turn the directory back on: " +
-				"https://switchtender.com/pricing")
-			disableExternalAuth()
 		}
 	}
 	store, schedules := bundle.Runs(), bundle.Schedules()

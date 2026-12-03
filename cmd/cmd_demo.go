@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +31,11 @@ import (
 
 // demoAddr holds the value of the demo --addr flag.
 var demoAddr string
+
+// demoDialTimeout bounds each probe listenDemo makes for a server already answering at --addr. A
+// local port with nothing on it refuses at once, so it only matters for an address that drops the
+// connection attempt.
+const demoDialTimeout = time.Second
 
 // demoDB holds the value of the demo --db flag.
 var demoDB string
@@ -238,6 +244,59 @@ func demoDispatcher(bundle storeBundle, runner roundhouse.Runner, ansible *ansib
 	}, nil
 }
 
+// listenDemo binds the demo's address before anything is seeded, so a port another server holds is
+// refused at once rather than after the minutes seeding takes, and the address stays the demo's from
+// then on.
+//
+// A bind alone does not prove the port is free. macOS binds 127.0.0.1:8080 beside a server listening
+// on every address at 8080, and then that one address reaches the demo while localhost and the LAN
+// reach the other server. serve listens on the same default, so a demo started beside the getting
+// started server split it that way. So the address is dialed first, and a connection that is
+// accepted means a server already answers there.
+func listenDemo(addr string) (net.Listener, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: --addr %q: %w", ErrUsage, addr, err)
+	}
+	taken := fmt.Errorf("%w: another server already answers at %s, such as switchtender serve on "+
+		"the same default address; stop it, or give the demo another port with --addr%s",
+		errAddrTaken, addr, nextAddrHint(host, port))
+	for _, target := range demoDialTargets(host) {
+		conn, derr := net.DialTimeout("tcp", net.JoinHostPort(target, port), demoDialTimeout)
+		if derr == nil {
+			_ = conn.Close()
+			return nil, taken
+		}
+	}
+	ln, err := net.Listen("tcp", addr)
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return nil, taken
+	}
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", addr, err)
+	}
+	return ln, nil
+}
+
+// demoDialTargets returns the hosts listenDemo dials to find a server already answering on the
+// demo's port. An address that listens on every interface is reached through loopback.
+func demoDialTargets(host string) []string {
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		return []string{"127.0.0.1", "::1"}
+	}
+	return []string{host}
+}
+
+// nextAddrHint returns an example --addr on the port after port, empty when port is not a number
+// with a port after it.
+func nextAddrHint(host, port string) string {
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n >= 65535 {
+		return ""
+	}
+	return ", for example --addr " + net.JoinHostPort(host, strconv.Itoa(n+1))
+}
+
 // runDemo seeds a database and serves it read-only until interrupted.
 func runDemo(cmd *cobra.Command, _ []string) error {
 	log, err := logutil.New()
@@ -251,11 +310,29 @@ func runDemo(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
+	if demoNoSeed && demoSeedOnly {
+		return errors.New("--no-seed and --seed-only are opposites; pass at most one")
+	}
+	if demoSpanCadence != 0 && (demoSpanCadence < time.Second || demoSpanCadence%time.Second != 0) {
+		return fmt.Errorf("--span-cadence must be a whole number of seconds, at least 1s, got %s",
+			demoSpanCadence)
+	}
+
 	// Seeding runs real playbooks, so a machine with no Ansible is told so here, before a database
 	// is made or a playbook is started.
 	ansible := demoAnsibleLocator(cmd)
 	if err := checkDemoAnsible(ansible, demoDB, demoNoSeed); err != nil {
 		return err
+	}
+	// The address is taken before a database is made or seeding starts, so a port another server
+	// holds is refused now rather than after seeding. A --seed-only run serves nothing.
+	var ln net.Listener
+	if !demoSeedOnly {
+		ln, err = listenDemo(demoAddr)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = ln.Close() }()
 	}
 
 	db, keyDir, err := demoPaths()
@@ -310,13 +387,6 @@ func runDemo(cmd *cobra.Command, _ []string) error {
 	}
 	defer closeDisp()
 
-	if demoNoSeed && demoSeedOnly {
-		return errors.New("--no-seed and --seed-only are opposites; pass at most one")
-	}
-	if demoSpanCadence != 0 && (demoSpanCadence < time.Second || demoSpanCadence%time.Second != 0) {
-		return fmt.Errorf("--span-cadence must be a whole number of seconds, at least 1s, got %s",
-			demoSpanCadence)
-	}
 	if demoNoSeed {
 		log.Info("demo: serving the database as it stands, no seeding")
 	} else {
@@ -433,8 +503,8 @@ func runDemo(cmd *cobra.Command, _ []string) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Info("switchtender demo serving (read-only)", zap.String("addr", demoAddr))
-		serveErr := httpServer.ListenAndServe()
+		log.Info("switchtender demo serving (read-only)", zap.String("addr", ln.Addr().String()))
+		serveErr := httpServer.Serve(ln)
 		if errors.Is(serveErr, http.ErrServerClosed) {
 			serveErr = nil
 		}

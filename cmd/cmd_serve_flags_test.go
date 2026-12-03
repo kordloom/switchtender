@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/go-cmp/cmp"
+
 	"github.com/kordloom/switchtender/internal/license"
 )
 
@@ -258,32 +260,71 @@ func TestServeRefusesSingleSignOnWithoutALicense(t *testing.T) {
 				t.Errorf("%s: runServe() error = %v, want the sign-on gate rather than some later "+
 					"failure", test.Name, err)
 			}
+			if _, serr := os.Stat(serveDB); !errors.Is(serr, os.ErrNotExist) {
+				t.Errorf("%s: refused start left a database at %s (stat error %v); the gate must "+
+					"come before the database is created", test.Name, serveDB, serr)
+			}
 		})
 	}
 }
 
-// TestWorkerRefusesWithoutATeamLicense pins the gate on distributed execution. It sits at the very
-// top of the command, before the logger and before any store is opened, so an unlicensed worker
-// never reaches the point of leasing a run.
+// TestWorkerRefusesWithoutATeamLicense pins the gate on distributed execution. A Community build
+// does not carry the worker daemon, so it refuses at the very top of the command, before the logger
+// and before any startup warning or run files directory, and the refusal is the only thing it says.
+// A build that carries the daemon protects the process and prepares its run files first, and still
+// refuses with the same line when no license covers workers.
 func TestWorkerRefusesWithoutATeamLicense(t *testing.T) {
 	// Community is made true here rather than waited for. license.Current is a process global and
 	// two other tests in this package set it, so observing it and standing down meant a refusal on
 	// the paid boundary could stop being checked because of something another test did. Ordering
 	// happens to save it today, which is not the same as it being safe.
 	restoreLicense(t)
-	// Not parallel: the worker reads package-level flag variables and the environment.
-	home := t.TempDir()
-	t.Setenv("SWITCHTENDER_LICENSE", filepath.Join(home, "no-license.json"))
-	setString(t, &workerDB, tempDB(t))
-	setString(t, &workerServer, "")
+	tests := []struct {
+		Carry        bool
+		WantRunFiles bool
+	}{{ // Test 0: Community refuses before it prepares anything.
+		Carry: false, WantRunFiles: false,
+	}, { // Test 1: A build carrying the daemon prepares its run files, then refuses unlicensed.
+		Carry: true, WantRunFiles: true,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			// Not parallel: the worker reads package-level flag variables and the environment.
+			home := t.TempDir()
+			t.Setenv("SWITCHTENDER_LICENSE", filepath.Join(home, "no-license.json"))
+			setString(t, &workerDB, tempDB(t))
+			setString(t, &workerServer, "")
+			root := filepath.Join(home, "runfiles")
+			setString(t, &runFilesDir, root)
+			if test.Carry {
+				carryWorkers(t)
+			}
 
-	err := runWorker(testCommand(), nil)
-	if err == nil {
-		t.Fatal("runWorker() = nil error on Community; distributed workers are gated and the gate " +
-			"opened")
+			err := runWorker(testCommand(), nil)
+			if err == nil {
+				t.Fatal("runWorker() = nil error with no Team license; distributed workers are " +
+					"gated and the gate opened")
+			}
+			if !strings.Contains(err.Error(),
+				"A Team license is required for running distributed workers") {
+				t.Errorf("runWorker() error = %v, want the workers gate", err)
+			}
+			_, serr := os.Stat(root)
+			if diff := cmp.Diff(test.WantRunFiles, serr == nil); diff != "" {
+				t.Errorf("run files directory prepared mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
-	if !strings.Contains(err.Error(), "A Team license is required for running distributed workers") {
-		t.Errorf("runWorker() error = %v, want the workers gate", err)
+}
+
+// carryWorkers marks the worker daemon as carried for the duration of the test, as a paid build
+// carries it, so runWorker reaches the setup a Community build refuses ahead of. The caller must not
+// be parallel, because carried features are shared by the whole process.
+func carryWorkers(t *testing.T) {
+	t.Helper()
+	if !license.Carried(license.FeatureWorkers) {
+		license.Carry(license.FeatureWorkers)
+		t.Cleanup(func() { license.Uncarry(license.FeatureWorkers) })
 	}
 }
 

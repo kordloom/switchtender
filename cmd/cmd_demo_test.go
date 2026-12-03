@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -436,6 +437,65 @@ func TestDemoPreflightNamesTheAnsibleNeed(t *testing.T) {
 			}
 			if test.WantAbsent != "" && strings.Contains(line, test.WantAbsent) {
 				t.Errorf("checkDemoAnsible() = %q, want it without %q", line, test.WantAbsent)
+			}
+		})
+	}
+}
+
+// TestListenDemoRefusesAnAddressAnotherServerAnswers pins the check the demo makes before it seeds.
+// A demo started beside serve on the shared default address seeded for minutes and then bound
+// anyway, since macOS binds one address beside a listener on every address, which split the port
+// between the two servers. The refusal names the address and the flag that picks another.
+func TestListenDemoRefusesAnAddressAnotherServerAnswers(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Hold string
+		Host string
+		Addr string
+		Want error
+	}{{ // Test 0: A free port is bound and handed back.
+		Host: "127.0.0.1", Want: nil,
+	}, { // Test 1: A server on the same address is refused.
+		Hold: "127.0.0.1:0", Host: "127.0.0.1", Want: errAddrTaken,
+	}, { // Test 2: A server on every address is refused for a loopback demo.
+		Hold: ":0", Host: "127.0.0.1", Want: errAddrTaken,
+	}, { // Test 3: A server on loopback is refused for a demo on every address.
+		Hold: "127.0.0.1:0", Host: "", Want: errAddrTaken,
+	}, { // Test 4: An address with no port is a usage error.
+		Addr: "127.0.0.1", Want: ErrUsage,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			addr := test.Addr
+			if addr == "" {
+				port := "0"
+				if test.Hold != "" {
+					held, err := net.Listen("tcp", test.Hold)
+					if err != nil {
+						t.Fatalf("net.Listen(%q) error = %v", test.Hold, err)
+					}
+					t.Cleanup(func() { _ = held.Close() })
+					_, port, _ = net.SplitHostPort(held.Addr().String())
+				}
+				addr = net.JoinHostPort(test.Host, port)
+			}
+			ln, err := listenDemo(addr)
+			if ln != nil {
+				_ = ln.Close()
+			}
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("listenDemo(%q) error = %v, want %v", addr, err, test.Want)
+			}
+			if test.Want == nil && ln == nil {
+				t.Fatalf("listenDemo(%q) returned no listener and no error", addr)
+			}
+			if test.Want == errAddrTaken {
+				for _, word := range []string{addr, "--addr"} {
+					if !strings.Contains(err.Error(), word) {
+						t.Errorf("listenDemo(%q) error = %v, want it to name %q", addr, err, word)
+					}
+				}
 			}
 		})
 	}

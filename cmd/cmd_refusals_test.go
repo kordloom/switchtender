@@ -1060,6 +1060,7 @@ func TestChoiceFlagsRefuseValuesTheyDoNotKnow(t *testing.T) {
 			setString(t, &notifyOn, "failure")
 			setString(t, &serveDB, tempDB(t))
 			setString(t, &workerDB, tempDB(t))
+			carryWorkers(t)
 			test.Set(t)
 			err := test.Run()
 			if !errors.Is(err, ErrUsage) {
