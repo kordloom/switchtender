@@ -19,7 +19,7 @@
 > the public core converts to Apache 2.0 two years after it ships.
 
 Install: `go install github.com/kordloom/switchtender@latest`, Homebrew, or release binaries
-with SHA256SUMS for Linux, macOS, and Windows at https://github.com/kordloom/switchtender/releases.
+with SHA256SUMS for Linux, macOS, and Windows on the GitHub releases page: https://github.com/kordloom/switchtender/releases
 Quickstart: run `switchtender serve`, open the browser UI. Ansible runs need ansible-core:
 use the one on the PATH, or run `switchtender ansible install` for a pinned, hash-checked one
 beside the database. Try `switchtender demo` for a seeded read-only tour.
