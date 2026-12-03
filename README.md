@@ -444,8 +444,8 @@ and complete for leaving AWX: all seven engines, the importers, RBAC with organi
 the agent gate, which holds an agent token's runs for a person with no rule written, plain rules of
 your own, require-approval policies and exemptions, approvals bound to the exact content released,
 and the whole evidence engine with signed receipts and offline verification. Pro adds directory
-sign-in (OIDC, SAML, LDAP, JWT), deny rules, and risk and reversibility floors at $500 a year for up
-to 500 hosts. Team, from $7,500 a year by fleet band, adds the full policy engine, distributed
+sign-in (OIDC, SAML, LDAP, JWT), deny rules, and risk and reversibility floors at $500 a year for each
+500 hosts. Team, from $7,500 a year by fleet band, adds the full policy engine, distributed
 workers and named queues, and the relay that runs them inside networks the control node cannot
 reach, the change register, and one-click drift reconcile. PostgreSQL, including active-active HA on
 it, is Community. Enterprise, from $50,000 a year, adds the services that come from outside your

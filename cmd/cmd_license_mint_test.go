@@ -62,17 +62,16 @@ func TestValidateMintRefusesWhatIsNotSold(t *testing.T) {
 	}, { // Test 9: A zero term is the same defect, and is what an unset flag now leaves.
 		Name: "zero days", Org: "Acme", Tier: license.TierPro, Hosts: "500", Days: 0,
 		WantErr: "--days must be positive",
-	}, { // Test 10: Pro is sold to 500 hosts only, so Pro at a larger band is refused.
-		Name: "pro above its band", Org: "Acme", Tier: license.TierPro, Hosts: "1000", Days: 365,
-		WantErr: "is not a band Pro is sold at",
+	}, { // Test 10: Pro is sold in steps of 500 hosts, so a count between steps is refused.
+		Name: "pro between steps", Org: "Acme", Tier: license.TierPro, Hosts: "1250", Days: 365,
+		WantErr: "is not a step Pro is sold in",
 	}, { // Test 11: The same refusal at the top band, where the price gap is widest.
 		Name: "pro unlimited", Org: "Acme", Tier: license.TierPro, Hosts: "unlimited", Days: 365,
-		WantErr: "is not a band Pro is sold at",
-	}, { // Test 12: Team at a band Pro refuses is still sold.
+		WantErr: "is not a step Pro is sold in",
+	}, { // Test 12: Team at the 1,000 band is sold.
 		Name: "valid team 1000", Org: "Acme", Tier: license.TierTeam, Hosts: "1000", Days: 365,
-	}, { // Test 13: Pro is sold at one band, so a Pro license at the 2,500 band is refused too.
-		Name: "pro at the 2500 band", Org: "Acme", Tier: license.TierPro, Hosts: "2500", Days: 365,
-		WantErr: "is not a band Pro is sold at",
+	}, { // Test 13: Pro at several 500-host steps is sold, here 2,500 hosts.
+		Name: "valid pro 2500", Org: "Acme", Tier: license.TierPro, Hosts: "2500", Days: 365,
 	}, { // Test 14: Team at the 2,500 band the ladder added.
 		Name: "valid team 2500", Org: "Acme", Tier: license.TierTeam, Hosts: "2500", Days: 365,
 	}, { // Test 15: A plausible but unsold band, between the 2,500 band and unlimited.
