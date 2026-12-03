@@ -170,13 +170,15 @@ main() {
 	# on a stock Mac and on every non-root Linux install, where the fallback directory is the normal
 	# outcome rather than the exception.
 	run="$BIN"
+	onpath=1
 	case ":$PATH:" in
 		*":$dest:"*) : ;;
 		*)
 			run="$dest/$BIN"
+			onpath=0
 			say "$dest is not on your PATH. Add it to run it by name:"
 			say "  export PATH=\"$dest:\$PATH\""
-			say "Until you do, use the full path:"
+			say "Until you do, use the full path, as the commands below do."
 			;;
 	esac
 	# An earlier install from go install, Homebrew, or a package manager can sit earlier on PATH, and
@@ -185,7 +187,11 @@ main() {
 	shadow="$(command -v "$BIN" 2>/dev/null || true)"
 	if [ -n "$shadow" ] && [ "$shadow" != "$dest/$BIN" ]; then
 		say ""
-		say "Note: $shadow comes first on your PATH, so \"$BIN\" still runs that one."
+		if [ "$onpath" -eq 1 ]; then
+			say "Note: $shadow comes first on your PATH, so \"$BIN\" still runs that one."
+		else
+			say "Note: \"$BIN\" on your PATH is $shadow, an older install, so the bare name runs that one."
+		fi
 		say "Use $dest/$BIN, or remove the older install."
 		run="$dest/$BIN"
 	fi
