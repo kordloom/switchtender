@@ -1570,14 +1570,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("open store: %w", err)
 	}
 	defer func() { _ = bundle.Close() }()
-	if lic := license.Current(); lic != nil {
-		log.Info("licensed: " + lic.Claims.Tier + " (" + lic.Claims.Org + "), expires " +
-			lic.Claims.Expires)
-		if !license.PaidBuild() {
-			log.Warn("licensed: this is the Community build, so the license unlocks nothing " +
-				"here: paid features need the paid build")
-		}
-	}
+	logLicense(log, license.Current(), license.PaidBuild(), time.Now())
 	store, schedules := bundle.Runs(), bundle.Schedules()
 
 	// The producer identity signs LoomSeal bundles and is published so a relying party can pin its
@@ -2430,4 +2423,24 @@ func unpinnedImageOption() dispatch.Option {
 func newImageResolver() *imageref.Resolver {
 	client := &http.Client{Transport: safedial.OffHostTransport(), Timeout: imageref.DefaultTimeout}
 	return imageref.NewResolver(client, imageref.DefaultTimeout)
+}
+
+// logLicense reports the installed license at startup. A lapsed term is a warning that says
+// paid features are off, because the gates check the clock on every call and an info line naming
+// only the expiry read as a live license.
+func logLicense(log *zap.Logger, lic *license.License, paid bool, now time.Time) {
+	if lic == nil {
+		return
+	}
+	who := lic.Claims.Tier + " (" + lic.Claims.Org + ")"
+	if lic.Expired(now) {
+		log.Warn("licensed: " + who + " lapsed on " + lic.Claims.Expires +
+			", so paid features are off and everything Community keeps working")
+	} else {
+		log.Info("licensed: " + who + ", expires " + lic.Claims.Expires)
+	}
+	if !paid {
+		log.Warn("licensed: this is the Community build, so the license unlocks nothing " +
+			"here: paid features need the paid build")
+	}
 }
