@@ -97,12 +97,17 @@ func TestLicensingPromiseSaysWherePaidCodeLives(t *testing.T) {
 		"A Community build refuses each paid feature by naming the tier it needs.",
 		"From v1.107.0 on, the paid engine is not there to patch a key out of.",
 		"Versions before v1.107.0 carried the paid features they had in the public tree under the Business Source License 1.1",
-		"Team is what lets you write the rule.",
+		"The license is also asked where a rule is evaluated, not only where it is written",
+		"never demands a second approver",
 		"PostgreSQL, including active-active high availability on it, is Community.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("LICENSING.md no longer says %q", want)
 		}
+	}
+	if strings.Contains(text, "Separation of duties is enforced on every build") {
+		t.Error("LICENSING.md says separation of duties is enforced on every build, but it is a Team " +
+			"rule and a build or license without Team holds such a run for any admin")
 	}
 	if strings.Contains(strings.ToLower(text), "paid features ship in the same binary") {
 		t.Error("LICENSING.md says paid features ship in the same binary, but the paid code is in a " +

@@ -295,7 +295,7 @@ func (p *Policy) Exempts() bool { return p.Effect == EffectExempt }
 // A Rego policy that refuses r is returned as a copy labeled with its reasons and its bundle digest,
 // and so is one that could not decide: a gate that cannot be evaluated has not been passed.
 func Denying(policies []*Policy, r *run.Run) *Policy {
-	return CurrentEngine().Denying(policies, r)
+	return CurrentEngine().Denying(licensedView(policies), r)
 }
 
 // Validate checks the policy's declared vocabulary, so a rule with a typo is refused where it is
@@ -362,7 +362,7 @@ func Requires(policies []*Policy, r *run.Run) bool {
 // is returned the built-in rule AgentDefault describes unless an exemption covers it. An exemption
 // is never itself a reason to hold.
 func Requiring(policies []*Policy, r *run.Run) *Policy {
-	if p := CurrentEngine().Requiring(policies, r); p != nil {
+	if p := CurrentEngine().Requiring(licensedView(policies), r); p != nil {
 		return p
 	}
 	// No stored rule holds r, so the built-in one decides: a run an agent asked for waits for a
@@ -383,7 +383,7 @@ func Requiring(policies []*Policy, r *run.Run) *Policy {
 // already refused the run for it: setting warn to note softens a warning, never a failure.
 func Noting(policies []*Policy, r *run.Run) []string {
 	var out []string
-	for _, p := range policies {
+	for _, p := range licensedView(policies) {
 		if p == nil || p.Rego == nil || p.Rego.Warn() != RegoWarnNote {
 			continue
 		}
@@ -405,7 +405,7 @@ func Noting(policies []*Policy, r *run.Run) []string {
 // A Rego policy demands one when its require_distinct_approver rule holds for r, or when it could
 // not decide, since the stricter answer is the only safe one to a question nobody could answer.
 func RequireDistinct(policies []*Policy, r *run.Run) bool {
-	return CurrentEngine().RequireDistinct(policies, r)
+	return CurrentEngine().RequireDistinct(licensedView(policies), r)
 }
 
 // ReasonRequirement returns the strictest reason requirement among the rules that would hold r, so
@@ -414,13 +414,13 @@ func RequireDistinct(policies []*Policy, r *run.Run) bool {
 // holds anything and is skipped. Plan-content rules count too, since the plan gate holds under the
 // same rules.
 func ReasonRequirement(policies []*Policy, r *run.Run) string {
-	return CurrentEngine().ReasonRequirement(policies, r)
+	return CurrentEngine().ReasonRequirement(licensedView(policies), r)
 }
 
 // ExceedingReason returns the strictest reason requirement among the plan-content rules a plan of
 // this size violates, which is what the apply the plan gate holds carries.
 func ExceedingReason(policies []*Policy, r *run.Run, destroys int) string {
-	return CurrentEngine().ExceedingReason(policies, r, destroys)
+	return CurrentEngine().ExceedingReason(licensedView(policies), r, destroys)
 }
 
 // Label returns how a policy should be named in evidence: its name, or its id when it has none.
@@ -479,7 +479,7 @@ func PlanGated(policies []*Policy, r *run.Run) bool {
 		r.ApprovedSpecDigest == "" && (r.ApprovalRequested || Requiring(policies, r) != nil) {
 		return true
 	}
-	return CurrentEngine().PlanGated(policies, r)
+	return CurrentEngine().PlanGated(licensedView(policies), r)
 }
 
 // PlanExceeds reports whether a plan that destroys the given number of resources violates any
@@ -493,7 +493,7 @@ func PlanExceeds(policies []*Policy, r *run.Run, destroys int) bool {
 // Exceeding returns the first plan-content policy a plan of this size violates, or nil when none
 // does, so the rule that held the apply can be recorded on it.
 func Exceeding(policies []*Policy, r *run.Run, destroys int) *Policy {
-	return CurrentEngine().Exceeding(policies, r, destroys)
+	return CurrentEngine().Exceeding(licensedView(policies), r, destroys)
 }
 
 // ExceedingDistinct reports whether any rule the destroy count exceeds demands a distinct
@@ -502,7 +502,7 @@ func Exceeding(policies []*Policy, r *run.Run, destroys int) *Policy {
 // match, a loose rule listed ahead of a strict one silently dropped the second person, which is
 // the same ordering drop RequireDistinct exists to prevent on the submission pass.
 func ExceedingDistinct(policies []*Policy, r *run.Run, destroys int) bool {
-	return CurrentEngine().ExceedingDistinct(policies, r, destroys)
+	return CurrentEngine().ExceedingDistinct(licensedView(policies), r, destroys)
 }
 
 // Store persists approval policies. Implementations must be safe for concurrent use.

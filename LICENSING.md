@@ -45,10 +45,12 @@ The paid code is kept in a private repository, mounted at internal/paid/impl as 
 public clones do not fetch. A Community build refuses each paid feature by naming the tier it needs.
 From v1.107.0 on, the paid engine is not there to patch a key out of. Rules scoped to an actor, an
 agent, or an account use the same matching code every build carries, because free exemptions are
-decided on it. A Community build cannot author such a rule, and a rule of that kind restored from a
-Team backup holds every run its other criteria cover, so it never narrows to the paid scope.
-Separation of duties is enforced on every build for any run that carries it, because a restored
-backup must keep its gates. Team is what lets you write the rule.
+decided on it. A Community build cannot author such a rule. The license is also asked where a rule
+is evaluated, not only where it is written: a rule this install's license does not cover, restored
+from a backup or written into the database by hand, holds every run its other criteria cover and
+does nothing more. It never refuses, never narrows to its scope, never applies a floor, and never
+demands a second approver. A lapsed license keeps evaluating the rules its tier covered, so a lapse
+takes nothing that was holding runs.
 
 Reconcile's wall is the private proposal code and the route's refusal naming Team. Plan keeping
 stays public because a pull request plan, a Community feature, is kept by the same code and read by
