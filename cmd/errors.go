@@ -24,6 +24,10 @@ var errNoDatabase = errors.New("no database")
 // against the release archive's hashes, which it cannot match by construction.
 var errContainerBuild = errors.New("this binary was built into the container image")
 
+// errPaidBuild is returned when the paid build is asked to verify against the public release's
+// hashes, which never list it.
+var errPaidBuild = errors.New("this is the paid build")
+
 // errLostIdentity is returned when the audit chain is bound to an install whose signing key is not
 // where this process looks for it, or when it has nowhere to look, so creating one would silently
 // start a second install. serve refuses to start on it, since running unkeyed over a signed chain

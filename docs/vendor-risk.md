@@ -66,7 +66,9 @@ itself.
 Releases are built in CI from a tagged public tree. The checksums manifest is signed with
 cosign (keyless, verifiable against the repository identity), artifacts carry SLSA build
 provenance verifiable with `gh attestation verify`, archives include SBOMs, and the binary
-verifies itself against the signed manifest with `switchtender version --verify`. GitHub Actions
+verifies itself against the signed manifest with `switchtender version --verify`. The paid
+build is not on the public release, so it is checked against the signed checksums its download
+comes with instead. GitHub Actions
 are SHA-pinned. CI runs the full suite on every push, against both database backends and every
 supported engine, and the release refuses to publish unless that run and the Kubernetes supertest
 are green on the exact commit being released.
