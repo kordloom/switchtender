@@ -112,6 +112,16 @@ and no export from that chain reads `VERIFIED` when `switchtender verify --witne
 witness's signed statement. A bundle already exported is out of reach entirely. It is signed,
 self-contained, and in somebody else's hands.
 
+### An admin account
+
+An admin account manages the other accounts, so it can act as one of them: it can mint a token for
+another account or reset its password. `require_distinct_approver` compares accounts, so an admin who
+requests a change through another account can then approve it as themselves. What the admin does not
+gain is a quiet path. Minting a token and resetting a password are authenticated changes, recorded in
+the audit trail under the admin who made them, and the run records which account asked and which
+approved. Separation between admins is enforced between accounts and made visible beyond that, not
+enforced against an admin determined to step around it.
+
 ### An administrator of the controller
 
 Root on the box is the honest edge of the design, so it is stated rather than waved at. What root

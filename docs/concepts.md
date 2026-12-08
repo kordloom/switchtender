@@ -560,9 +560,13 @@ changes nobody judged. The pin appears in the run's dossier.
 A run can be marked to require approval. It is held in a pending-approval state that the claim loop
 never picks up, until an admin approves it, which releases it to run, or rejects it, which ends it.
 An operator can request the run, but only an admin can release it, so duties are separated. Set
-`require_distinct_approver` on the policy and the separation covers admins too: the person who asked
-for the change cannot be the one who approves it, and the requirement is recorded on the run at the
-moment it is held, so editing the policy afterward cannot loosen a decision already pending. A run
+`require_distinct_approver` on the policy and the separation covers admins too: the account that asked
+for the change cannot be the one that approves it, and the requirement is recorded on the run at the
+moment it is held, so editing the policy afterward cannot loosen a decision already pending. The rule
+compares accounts. An admin can still act as another account, by minting a token for it or resetting
+its password, and then approve as themselves. Both of those are recorded in the audit trail under the
+admin who made them, so the separation is enforced between accounts and the trail shows an admin who
+stepped around it. A run
 submitted by an AI agent is held this way by default, with no policy written first, unless a rule
 with `effect: exempt` covers it, and it is released the same way, only by a human admin, so an
 operator-bound agent never approves its own work. See [Agent runs are held by
