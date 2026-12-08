@@ -170,12 +170,20 @@ the host port. With no terminal to show it on, the initial admin token is writte
 
     docker compose --profile stack exec server cat /data/initial-admin-token
 
-On a Team license, the `team` profile runs PostgreSQL, a server, and a worker instead. Put the license
-at `./switchtender-license.json`, or name it with `SWITCHTENDER_LICENSE_FILE`, and give every process
+On a Team license, the `team` profile runs PostgreSQL, a server, and a worker instead. It runs the
+paid image, since a license unlocks nothing in the public build this repository compiles. Load the
+image archive for your architecture from your delivery email, which tags it
+`switchtender-paid:<version>`, and name that version. Put the license at
+`./switchtender-license.json`, or name it with `SWITCHTENDER_LICENSE_FILE`, and give every process
 the same signing key, since processes that share one database sign as one install:
 
+    docker load -i switchtender_1.113.0_linux_amd64-paid.oci.tar
+    export SWITCHTENDER_VERSION=1.113.0
     export SWITCHTENDER_AUDIT_KEY=$(openssl rand -hex 32)
-    docker compose --profile team up --build
+    docker compose --profile team up
+
+Compose never pulls that image. Without it loaded, the profile stops on the missing image rather than
+running the public build, which would read the license and unlock nothing.
 
 Keep that key where you can restore it, beside the encryption key and salt.
 
