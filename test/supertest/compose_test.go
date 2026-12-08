@@ -22,6 +22,10 @@ type composeService struct {
 	Profiles []string `yaml:"profiles"`
 	// Image names a prebuilt image, empty for a service built from the repository.
 	Image string `yaml:"image"`
+	// Build is the build context, absent for a service that runs a prebuilt image.
+	Build any `yaml:"build"`
+	// PullPolicy says whether Compose may pull the image from a registry.
+	PullPolicy string `yaml:"pull_policy"`
 	// Command is the argument list the image runs.
 	Command []string `yaml:"command"`
 	// Environment maps variable names to values.
@@ -58,9 +62,10 @@ func (s composeService) mountTargets() map[string]bool {
 // TestTheComposeStackRunsOnCommunity pins the documented Docker path to what Community can run.
 //
 // The stack is one server on SQLite with its data in a volume, so the quickstart's Docker command
-// needs no license and no second container. The team profile carries what processes sharing one database need: the
-// signing key, since none of them mints one, and a license that is refused when missing rather than
-// replaced by an empty directory.
+// needs no license and no second container. The team profile carries what processes sharing one
+// database need: the paid image loaded from the delivery and never pulled, the signing key, since
+// none of them mints one, and a license that is refused when missing rather than replaced by an
+// empty directory.
 func TestTheComposeStackRunsOnCommunity(t *testing.T) {
 	t.Parallel()
 	root, err := repoRoot()
@@ -98,8 +103,20 @@ func TestTheComposeStackRunsOnCommunity(t *testing.T) {
 	}
 	for _, name := range team {
 		svc := file.Services[name]
-		if svc.Image != "" {
+		if strings.HasPrefix(svc.Image, "postgres:") {
 			continue
+		}
+		// A Team license unlocks nothing in the public build, so a profile that built this
+		// repository started a Team stack that ran Community and a worker that restarted refusing.
+		// The paid image is loaded from the delivery, and pulling a name nobody here publishes could
+		// fetch a stranger's image.
+		if !strings.HasPrefix(svc.Image, "switchtender-paid:") || svc.Build != nil {
+			t.Errorf("the team profile's %s runs image %q, built %v, want the loaded paid image",
+				name, svc.Image, svc.Build)
+		}
+		if svc.PullPolicy != "never" {
+			t.Errorf("the team profile's %s may pull its image (pull_policy %q), want never", name,
+				svc.PullPolicy)
 		}
 		if _, ok := svc.Environment["SWITCHTENDER_AUDIT_KEY"]; !ok {
 			t.Errorf("the team profile's %s gets no signing key, so it signs nothing", name)

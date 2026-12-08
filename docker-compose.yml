@@ -2,7 +2,7 @@
 #
 #   The stack:       docker compose --profile stack up --build
 #   The seeded demo: docker compose --profile demo up --build
-#   Team:            docker compose --profile team up --build
+#   Team:            docker compose --profile team up
 #
 # The stack is one server on SQLite, with its database and its signing key kept in a volume, which is
 # everything one node needs.
@@ -10,6 +10,11 @@
 # The team profile is PostgreSQL, a server, and a worker. It needs a Team license, read from
 # ./switchtender-license.json or the file SWITCHTENDER_LICENSE_FILE names, and SWITCHTENDER_AUDIT_KEY,
 # because processes that share one database sign as one install and none of them mints the key.
+#
+# It runs the paid image, because a license unlocks nothing in the public build this repository
+# compiles. Load the image archive from your delivery with docker load, which tags it
+# switchtender-paid:<version>, and set SWITCHTENDER_VERSION to that version. The image is never
+# pulled: a registry holds no image by that name that came from us.
 #
 # The encryption key and salt are read without a hard guard. Compose interpolates every service in the
 # file no matter which profile is selected, so a required-variable guard on one profile refused to
@@ -45,7 +50,8 @@ services:
 
   team-server:
     profiles: ["team"]
-    build: .
+    image: &paid-image switchtender-paid:${SWITCHTENDER_VERSION:-set-SWITCHTENDER_VERSION}
+    pull_policy: never
     command: ["serve", "--addr", ":8080", "--db", "postgres://switchtender:switchtender@postgres:5432/switchtender?sslmode=disable"]
     environment: &team-env
       SWITCHTENDER_ENCRYPTION_KEY: ${SWITCHTENDER_ENCRYPTION_KEY:-}
@@ -68,7 +74,8 @@ services:
 
   worker:
     profiles: ["team"]
-    build: .
+    image: *paid-image
+    pull_policy: never
     # The server creates the schema when it starts, so a worker that comes up first waits for it by
     # restarting rather than exiting for good.
     restart: on-failure
