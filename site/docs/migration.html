@@ -96,12 +96,14 @@ attempt one. This is the summary a preview of a small AWX export prints:</p>
   Needs a secret:     4 credential shells, because an export never carries secret values
   Does not come across: 1
       - project &quot;Manual&quot; skipped: only git projects import (scm_type=&quot;&quot;)
-  Worth reviewing:    7
+  Worth reviewing:    9
       - credential &quot;prod-ssh&quot; needs its secret re-entered; an export never carries secret values. Its non-secret settings (become_method=sudo, become_user=root, user=deploy) were stored on the credential
       - credential &quot;vault-pw&quot; needs its secret re-entered; an export never carries secret values
       - credential &quot;aws-keys&quot; needs its secret re-entered; an export never carries secret values. Its non-secret settings (region=us-east-1, username=AKIAEXAMPLE) were stored on the credential
       - credential &quot;gh-token&quot; needs its secret re-entered; an export never carries secret values
+      - inventory &quot;Production&quot; is fed by 2 sources in AWX, and an inventory here is refreshed by one source, so source &quot;Cloud hosts&quot; maintains an inventory of its own named &quot;Cloud hosts (dynamic)&quot;. Templates that target &quot;Production&quot; keep the hosts imported with it and are not refreshed
       - inventory source &quot;Legacy EC2&quot; imports the &quot;ec2&quot; plugin as its source; point it at a plugin config file before refreshing
+      - inventory &quot;Production&quot; is fed by 2 sources in AWX, and an inventory here is refreshed by one source, so source &quot;Legacy EC2&quot; maintains an inventory of its own named &quot;Legacy EC2 (dynamic)&quot;. Templates that target &quot;Production&quot; keep the hosts imported with it and are not refreshed
       - schedule &quot;Nightly&quot; from this AWX export fires template &quot;Deploy Web&quot;, whose survey has no usable default for the required question &quot;region&quot;, so each fire stops with that reason and starts no run. Give the question a default on the template
       - schedule &quot;Every 3 days&quot; from this AWX export fires template &quot;Deploy Web&quot;, whose survey has no usable default for the required question &quot;region&quot;, so each fire stops with that reason and starts no run. Give the question a default on the template
 </code></pre>
@@ -260,10 +262,17 @@ backup taken from a live current Semaphore release, unknown newer fields include
 against hand-built samples.</p>
 <h2 id="awx-dynamic-inventory-comes-across-too">AWX dynamic inventory comes across too</h2>
 <p>An AWX inventory source imports as well, whether the export carries it at the top level or nests it
-under the inventory it belongs to. Each one becomes a dynamic inventory source plus the stored
-inventory it maintains, named after the source with <code>(dynamic)</code> appended. Its project and credential
-are wired by id when the same export carried them, and the report names either one it could not
-resolve.</p>
+under the inventory it belongs to. Each one becomes a dynamic inventory source. A source that was
+the only one feeding its inventory refreshes that same inventory, as it did in AWX, so the job
+templates and schedules that target it see the refreshed hosts. Its first refresh replaces the hosts
+the export carried, so a host added to that inventory by hand in AWX is dropped then, and the report
+says so.</p>
+<p>A refresh replaces an inventory's content whole, so an inventory here takes one source. When two or
+more sources fed one AWX inventory, or a source names an inventory the import did not create, each
+source maintains an inventory of its own, named after the source with <code>(dynamic)</code> appended. The
+report names them, and templates that target the original inventory keep the hosts the export
+carried until you point them at the right one. A source's project and credential are wired by id
+when the same export carried them, and the report names either one it could not resolve.</p>
 <p>A source pointing at a file in a project keeps that path. A cloud plugin source such as <code>ec2</code> has no
 file to point at, so it imports carrying the plugin name and the report tells you to point it at a
 plugin config file before it can refresh. The backing inventory arrives empty either way, since its
@@ -552,7 +561,7 @@ archive over that size imports from the CLI alone.</p>
 </tr>
 <tr>
 <td>AWX inventory source</td>
-<td>Dynamic inventory source, plus the stored inventory it maintains, named <code>&lt;source&gt; (dynamic)</code>. A file source keeps its path; a cloud plugin source imports carrying the plugin name and is reported, since it needs a config file before it can refresh.</td>
+<td>Dynamic inventory source. A sole source refreshes the inventory it fed in AWX; when an inventory had several, each maintains its own inventory named <code>&lt;source&gt; (dynamic)</code>. A file source keeps its path; a cloud plugin source imports carrying the plugin name and is reported, since it needs a config file before it can refresh.</td>
 </tr>
 <tr>
 <td>AWX job template</td>

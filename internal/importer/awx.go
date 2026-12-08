@@ -718,7 +718,13 @@ func fromAWX(data []byte, now time.Time, ids *awxTemplateIDs) (*Plan, error) {
 		}
 		plan.Inventories = append(plan.Inventories, obj)
 		if inv.Related != nil {
-			nestedSources = append(nestedSources, inv.Related.InventorySources...)
+			for _, src := range inv.Related.InventorySources {
+				// A nested source feeds the inventory it sits under, whether or not it says so.
+				if src.Inventory.Name == "" {
+					src.Inventory = awxRef{Name: inv.Name, Org: inv.Organization.Name}
+				}
+				nestedSources = append(nestedSources, src)
+			}
 		}
 	}
 	constructedSources := map[string]awxInventorySource{}
@@ -886,19 +892,20 @@ func fromAWX(data []byte, now time.Time, ids *awxTemplateIDs) (*Plan, error) {
 		pc.project.CredentialID = id
 	}
 
+	feeds := awxSourceFeeds(slices.Concat(export.InventorySources, nestedSources), inventoryIDs)
 	for _, s := range export.InventorySources {
 		// The source AWX keeps behind a constructed inventory became that inventory's options above.
 		if s.constructed() {
 			continue
 		}
-		plan.addSource(s, now, projectIDs, credentialIDs)
+		plan.addSource(s, now, projectIDs, credentialIDs, inventoryIDs, feeds)
 	}
 	// Notification templates come before the objects attached to them, so each attachment can be
 	// wired to the target its template became.
 	plan.addNotificationTemplates(export.NotificationTemplates, now)
 	plan.reportProjectNotifications(export.Projects)
 	for _, s := range nestedSources {
-		plan.addSource(s, now, projectIDs, credentialIDs)
+		plan.addSource(s, now, projectIDs, credentialIDs, inventoryIDs, feeds)
 	}
 	// Placed once every inventory exists, so a smart inventory's organization takes in all of them.
 	plan.placeAWXSmartInventories(export, inventoryIDs, now)
@@ -937,7 +944,8 @@ func fromAWX(data []byte, now time.Time, ids *awxTemplateIDs) (*Plan, error) {
 // maintains, wiring the project and credential references by id. A file source keeps its path; a
 // cloud plugin source has no file, so it imports with the plugin name and a warning that a config
 // must be set before it can refresh.
-func (p *Plan) addSource(s awxInventorySource, now time.Time, projectIDs, credentialIDs awxIDs) {
+func (p *Plan) addSource(s awxInventorySource, now time.Time, projectIDs, credentialIDs, inventoryIDs awxIDs,
+	feeds map[string]int) {
 	if s.Name == "" {
 		p.warn("inventory source skipped: it has no name")
 		return
@@ -975,12 +983,76 @@ func (p *Plan) addSource(s awxInventorySource, now time.Time, projectIDs, creden
 			"here reads its options from its config file, so move them into %s", s.Name,
 			quoteName(src.Source))
 	}
+	// A source refreshes the inventory it fed in AWX, because that inventory is the one job templates
+	// and schedules name. Giving every source an inventory of its own left a migrated template
+	// targeting the hosts the export happened to hold, which the source never refreshed, and nothing
+	// said so. A refresh replaces an inventory's content whole, so one inventory takes one source.
+	if s.Inventory.Name != "" {
+		id, ok := inventoryIDs.get(s.Inventory)
+		target := p.inventoryByID(id)
+		switch {
+		case !ok:
+			p.warn("inventory source %q feeds inventory %s, which this import did not create, so it "+
+				"maintains an inventory of its own", s.Name, inventoryIDs.unresolved(s.Inventory))
+		case target == nil || target.Composed():
+			p.warn("inventory source %q feeds inventory %q, which composes other inventories rather "+
+				"than holding hosts, so it maintains an inventory of its own", s.Name, s.Inventory.Name)
+		case feeds[id] > 1:
+			p.warn("inventory %q is fed by %d sources in AWX, and an inventory here is refreshed by "+
+				"one source, so source %q maintains an inventory of its own named %q. Templates that "+
+				"target %q keep the hosts imported with it and are not refreshed", target.Name,
+				feeds[id], s.Name, s.Name+" (dynamic)", target.Name)
+		case p.sourceOn(s.Name, id):
+			// The export listed this source under its inventory and at the top level too.
+			return
+		default:
+			src.InventoryID = id
+			p.warn("inventory source %q refreshes inventory %q, as it did in AWX. Its first refresh "+
+				"replaces the hosts imported with that inventory, so a host added to it by hand in "+
+				"AWX is dropped then", s.Name, target.Name)
+			p.Sources = append(p.Sources, src)
+			return
+		}
+	}
 	inv := &inventory.Inventory{
 		ID: inventory.NewID(), Name: s.Name + " (dynamic)", Content: "{}", CreatedAt: now,
 	}
 	src.InventoryID = inv.ID
 	p.Inventories = append(p.Inventories, inv)
 	p.Sources = append(p.Sources, src)
+}
+
+// sourceOn reports whether the plan already holds a source named name that refreshes inventory id.
+func (p *Plan) sourceOn(name, id string) bool {
+	return slices.ContainsFunc(p.Sources, func(s *invsource.Source) bool {
+		return s.Name == name && s.InventoryID == id
+	})
+}
+
+// awxSourceFeeds counts the distinct sources that feed each imported inventory, keyed by the planned
+// inventory id. A source listed both under its inventory and at the top level of the export is one
+// source, told apart by name. The source behind a constructed inventory is that inventory's options,
+// not a feed.
+func awxSourceFeeds(sources []awxInventorySource, inventoryIDs awxIDs) map[string]int {
+	names := map[string]map[string]bool{}
+	for _, s := range sources {
+		if s.constructed() || s.Inventory.Name == "" {
+			continue
+		}
+		id, ok := inventoryIDs.get(s.Inventory)
+		if !ok {
+			continue
+		}
+		if names[id] == nil {
+			names[id] = map[string]bool{}
+		}
+		names[id][s.Name] = true
+	}
+	out := make(map[string]int, len(names))
+	for id, set := range names {
+		out[id] = len(set)
+	}
+	return out
 }
 
 // addTemplate maps one job template and its schedules into the plan, wiring project, inventory, and
