@@ -137,10 +137,18 @@ against hand-built samples.
 ## AWX dynamic inventory comes across too
 
 An AWX inventory source imports as well, whether the export carries it at the top level or nests it
-under the inventory it belongs to. Each one becomes a dynamic inventory source plus the stored
-inventory it maintains, named after the source with `(dynamic)` appended. Its project and credential
-are wired by id when the same export carried them, and the report names either one it could not
-resolve.
+under the inventory it belongs to. Each one becomes a dynamic inventory source. A source that was
+the only one feeding its inventory refreshes that same inventory, as it did in AWX, so the job
+templates and schedules that target it see the refreshed hosts. Its first refresh replaces the hosts
+the export carried, so a host added to that inventory by hand in AWX is dropped then, and the report
+says so.
+
+A refresh replaces an inventory's content whole, so an inventory here takes one source. When two or
+more sources fed one AWX inventory, or a source names an inventory the import did not create, each
+source maintains an inventory of its own, named after the source with `(dynamic)` appended. The
+report names them, and templates that target the original inventory keep the hosts the export
+carried until you point them at the right one. A source's project and credential are wired by id
+when the same export carried them, and the report names either one it could not resolve.
 
 A source pointing at a file in a project keeps that path. A cloud plugin source such as `ec2` has no
 file to point at, so it imports carrying the plugin name and the report tells you to point it at a
@@ -462,7 +470,7 @@ archive over that size imports from the CLI alone.
 |--------|---------|
 | AWX git project | Project, with its source control credential attached when that credential is an SSH key. A username and password credential is reported, since a project here syncs a private repository over SSH with a key.|
 | AWX inventory | Stored inventory, rendered as INI from its hosts and groups. A host entry that does not read, such as one whose enabled field is a word, is skipped and named in the report, and the rest of the inventory imports. The host is left out of every group that lists it too, so no play reaches it.|
-| AWX inventory source | Dynamic inventory source, plus the stored inventory it maintains, named `<source> (dynamic)`. A file source keeps its path; a cloud plugin source imports carrying the plugin name and is reported, since it needs a config file before it can refresh.|
+| AWX inventory source | Dynamic inventory source. A sole source refreshes the inventory it fed in AWX; when an inventory had several, each maintains its own inventory named `<source> (dynamic)`. A file source keeps its path; a cloud plugin source imports carrying the plugin name and is reported, since it needs a config file before it can refresh.|
 | AWX job template | Template, with job slicing becoming shard count. Privilege escalation arrives as `ansible_become: true` in its extra vars, which the report notes, since an extra var also outranks a play that sets `become: false`.|
 | AWX survey | Template survey, field for field, with the field types translated. A password prompt becomes a secret field, sealed rather than downgraded to plain text. A survey switched off in AWX is not imported, since AWX never asks it.|
 | Semaphore survey | Template survey, field for field. A secret variable becomes a secret field, sealed rather than downgraded to plain text.|
