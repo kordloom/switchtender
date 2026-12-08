@@ -129,6 +129,10 @@ one from outside it:
 the tagged source rather than copying the release archive's file, so its bytes differ from the
 published hashes. The command says so inside an image and names the check above.
 
+It does not apply to the paid build either. The public release does not list the paid binary, so
+the command says so and points at the signed `SHA256SUMS` that comes with the paid download links.
+Check that signature and the archive with the commands in the delivery email.
+
 ## Security posture
 
 - Secrets are encrypted at rest with AES-GCM under an Argon2id-derived key, decrypt only inside the

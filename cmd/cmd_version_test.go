@@ -227,3 +227,22 @@ func TestAContainerBuildIsSentToTheImageSignature(t *testing.T) {
 		t.Errorf("the image check does not pin a release tag: %v", err)
 	}
 }
+
+// TestAPaidBuildIsSentToItsOwnChecksums pins what version --verify says on the paid build. The public
+// release never lists the paid binary, so the check called a genuine one "not the released binary".
+// It now says why and points at the signed checksums the paid download comes with, without fetching
+// anything.
+func TestAPaidBuildIsSentToItsOwnChecksums(t *testing.T) {
+	setString(t, &Version, "1.100.0")
+	setString(t, &BuildChannel, "")
+	prior := paidBuild
+	paidBuild = func() bool { return true }
+	t.Cleanup(func() { paidBuild = prior })
+	err := runVersionVerify(testCommand())
+	if !errors.Is(err, errPaidBuild) {
+		t.Fatalf("runVersionVerify() on the paid build = %v, want errPaidBuild", err)
+	}
+	if !strings.Contains(err.Error(), "SHA256SUMS that came with your download links") {
+		t.Errorf("the refusal does not name the paid checksums: %v", err)
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/kordloom/switchtender/internal/jsonutil"
+	"github.com/kordloom/switchtender/internal/license"
 )
 
 // versionVerify turns the print into a check against the release's published binary hashes.
@@ -30,6 +31,9 @@ var releaseDownloadBase = "https://github.com/kordloom/switchtender/releases/dow
 // the archives; this covers the file that actually runs, which is the one an operator wants to
 // hold against the release after it has been extracted, copied, and forgotten about.
 const binarySumsAsset = "BINARY_SHA256SUMS"
+
+// paidBuild reports whether this binary carries the paid module, split out so tests can say so.
+var paidBuild = license.PaidBuild
 
 // sumsBodyCap bounds the fetched sums file; a few dozen hash lines is under a kilobyte.
 const sumsBodyCap = 1 << 20
@@ -83,6 +87,15 @@ func runVersionVerify(cmd *cobra.Command) error {
 			"'^https://github.com/kordloom/switchtender/\\.github/workflows/release\\.yml@refs/tags/v' "+
 			"--certificate-oidc-issuer https://token.actions.githubusercontent.com",
 			errContainerBuild, version)
+	}
+	// The paid build is delivered on its own, with its own signed checksums, and the public release
+	// never lists it. Holding it against the public hashes called a genuine paid binary "not the
+	// released binary", which is the line a security reviewer reads as tampering.
+	if paidBuild() {
+		return fmt.Errorf("%w, which the public release does not publish, so it cannot match that "+
+			"release's hashes. Verify the archive you downloaded instead: check the signature on the "+
+			"SHA256SUMS that came with your download links, then the archive against it, with the "+
+			"commands in your delivery email", errPaidBuild)
 	}
 	exe, err := os.Executable()
 	if err != nil {
