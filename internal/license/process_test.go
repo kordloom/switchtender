@@ -85,6 +85,10 @@ func TestPathForPlacesTheLicenseBesideItsData(t *testing.T) {
 	}, { // Test 3: The environment override beats every other rule.
 		Name: "env override", Env: "/etc/switchtender/license.json",
 		DB: "/var/lib/switchtender/state.db", WantPath: "/etc/switchtender/license.json",
+	}, { // Test 4: A relative path keeps the license in its own directory.
+		Name: "relative path", DB: "data/state.db", WantPath: "data/switchtender-license.json",
+	}, { // Test 5: A file at the root keeps its license at the root.
+		Name: "root file", DB: "/state.db", WantPath: "/switchtender-license.json",
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {

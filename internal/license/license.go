@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -457,11 +458,16 @@ func PathFor(db string) string {
 		return p
 	}
 	if strings.Contains(db, "://") {
-		return "./switchtender-license.json"
+		return "." + string(filepath.Separator) + licenseFile
 	}
-	dir := "."
-	if i := strings.LastIndexByte(db, '/'); i >= 0 {
-		dir = db[:i]
+	// filepath splits on the platform's separators, so a Windows path like C:\data\state.db keeps its
+	// license in C:\data rather than in whatever folder the command ran from.
+	dir := filepath.Dir(db)
+	if dir == "." {
+		return "." + string(filepath.Separator) + licenseFile
 	}
-	return dir + "/switchtender-license.json"
+	return filepath.Join(dir, licenseFile)
 }
+
+// licenseFile is the name an install's license file has beside its data.
+const licenseFile = "switchtender-license.json"
