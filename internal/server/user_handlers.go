@@ -524,7 +524,7 @@ func createUserHandler(users user.Store, log *zap.Logger) http.HandlerFunc {
 			respondError(w, log, http.StatusBadRequest, "role must be admin, operator, or viewer")
 			return
 		}
-		if errors.Is(err, user.ErrUsernameTooLong) {
+		if errors.Is(err, user.ErrUsernameTooLong) || errors.Is(err, user.ErrPasswordTooLong) {
 			respondError(w, log, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -614,7 +614,12 @@ func updateUserHandler(users user.Store, log *zap.Logger) http.HandlerFunc {
 			return
 		}
 		if password != "" {
-			if err := u.SetPassword(password); err != nil {
+			err := u.SetPassword(password)
+			if errors.Is(err, user.ErrPasswordTooLong) {
+				respondError(w, log, http.StatusBadRequest, err.Error())
+				return
+			}
+			if err != nil {
 				log.Error("server: hash password: " + err.Error())
 				respondError(w, log, http.StatusInternalServerError, "could not update user")
 				return

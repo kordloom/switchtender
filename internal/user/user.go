@@ -52,6 +52,10 @@ var (
 	ErrBadProfile = errors.New("invalid profile field")
 	// ErrUsernameTooLong is returned when a username is longer than MaxUsernameBytes.
 	ErrUsernameTooLong = errors.New("username too long")
+	// ErrPasswordTooLong is returned when a password is longer than MaxPasswordBytes, which bcrypt
+	// refuses rather than hashing.
+	ErrPasswordTooLong = fmt.Errorf("password is longer than %d bytes, the most a password hash "+
+		"takes; use a shorter passphrase", MaxPasswordBytes)
 )
 
 // MaxUsernameBytes bounds a username. A username is stored under a unique index and is the actor
@@ -225,6 +229,18 @@ type Store interface {
 	UpdateUnlessLastAdmin(ctx context.Context, u *User) (bool, error)
 }
 
+// MaxPasswordBytes is the longest password bcrypt hashes. A longer one was refused deep in the hash
+// and surfaced as a server error, so it is checked first and named.
+const MaxPasswordBytes = 72
+
+// hashPassword checks password's length and hashes it.
+func hashPassword(password string) ([]byte, error) {
+	if len(password) > MaxPasswordBytes {
+		return nil, ErrPasswordTooLong
+	}
+	return bcrypt.GenerateFromPassword([]byte(password), passwordCost())
+}
+
 // New builds a user with a freshly hashed password.
 func New(username, password string, role Role) (*User, error) {
 	if !ValidRole(role) {
@@ -233,7 +249,7 @@ func New(username, password string, role Role) (*User, error) {
 	if err := CheckUsername(username); err != nil {
 		return nil, err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost())
+	hash, err := hashPassword(password)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +268,7 @@ func New(username, password string, role Role) (*User, error) {
 
 // SetPassword replaces the user's password with a freshly hashed one.
 func (u *User) SetPassword(password string) error {
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), passwordCost())
+	hash, err := hashPassword(password)
 	if err != nil {
 		return err
 	}

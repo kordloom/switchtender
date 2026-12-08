@@ -56,10 +56,11 @@ const (
 	// oldestReadable is the oldest payload version this build reads. A version 2 file carries none
 	// of what version 3 added, so it restores whole.
 	oldestReadable = 2
-	// maxPayloadBytes bounds how much a backup may expand to. A sealed file is compressed, so a
-	// small one can decompress to an unbounded amount of memory.
-	maxPayloadBytes = 1 << 30
 )
+
+// maxPayloadBytes bounds how much a backup may expand to. A sealed file is compressed, so a small one
+// can decompress to an unbounded amount of memory. A variable so tests can lower it.
+var maxPayloadBytes int64 = 1 << 30
 
 var (
 	// ErrDisabled is returned when backup or restore runs without an encryption key configured, since
@@ -71,6 +72,10 @@ var (
 	// ErrOpen is returned when the sealed payload fails to decrypt, meaning the file was produced with
 	// a different encryption key or has been altered.
 	ErrOpen = errors.New("could not decrypt backup: wrong encryption key or the file was altered")
+	// ErrTooLarge is returned when a backup's contents exceed what a restore reads. A restore used to
+	// stop reading at the bound and fail on the cut-off contents, so a backup that could never be
+	// restored was written without a word.
+	ErrTooLarge = errors.New("backup contents exceed what a restore reads")
 )
 
 // Sealer is the subset of the credential sealer backup needs: authenticated encryption of the whole
@@ -357,6 +362,10 @@ func Write(ctx context.Context, s Stores, sealer Sealer, w io.Writer) (Summary, 
 	if err != nil {
 		return Summary{}, fmt.Errorf("backup: encode payload: %w", err)
 	}
+	if int64(len(raw)) > maxPayloadBytes {
+		return Summary{}, fmt.Errorf("backup: %w: %d bytes against a limit of %d, so this file "+
+			"could not be restored and was not written", ErrTooLarge, len(raw), maxPayloadBytes)
+	}
 	var gz bytes.Buffer
 	zw := gzip.NewWriter(&gz)
 	if _, err := zw.Write(raw); err != nil {
@@ -405,9 +414,13 @@ func Read(ctx context.Context, s Stores, sealer Sealer, r io.Reader) (Summary, e
 	if err != nil {
 		return Summary{}, fmt.Errorf("restore: decompress: %w", err)
 	}
-	raw, err := io.ReadAll(io.LimitReader(zr, maxPayloadBytes))
+	raw, err := io.ReadAll(io.LimitReader(zr, maxPayloadBytes+1))
 	if err != nil {
 		return Summary{}, fmt.Errorf("restore: decompress: %w", err)
+	}
+	if int64(len(raw)) > maxPayloadBytes {
+		return Summary{}, fmt.Errorf("restore: %w: the contents pass the limit of %d bytes",
+			ErrTooLarge, maxPayloadBytes)
 	}
 	var p payload
 	if err := json.Unmarshal(raw, &p); err != nil {
