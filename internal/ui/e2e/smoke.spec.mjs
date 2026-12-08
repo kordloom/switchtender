@@ -198,6 +198,10 @@ const DEAD_END = /\b(could not|couldn't|cannot|can't|unable to|failed to|not ena
 const ACKNOWLEDGED = [
   // The demo serves no token store, so the users page has nothing to list and says so itself.
   { path: "/ui/users", allow: /token|not enabled/i },
+  // The suites seed the demo unanchored so they never wait on a public timestamp authority, and an
+  // unanchored audit page says what that leaves open and names the command that closes it. That is
+  // every install that has not anchored yet, told what to run, not a wall.
+  { path: "/ui/audit", allow: /hash chain cannot detect its own truncation/ },
 ];
 
 // deadEndsOn returns the visible lines on a page that read as a wall, minus the acknowledged ones.

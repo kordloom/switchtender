@@ -102,9 +102,12 @@ export default defineConfig({
   ],
   webServer: [
     {
+      // The seeded chain is left unanchored. Anchoring asks a public timestamp authority over the
+      // network, and when freetsa.org answered 500 the audit page's message changed and main went
+      // red for a change it had nothing to do with. No suite here checks an anchor.
       command:
         process.env.ST_E2E_DEMO_CMD ||
-        `./.bin/switchtender demo --addr 127.0.0.1:${DEMO_PORT}`,
+        `./.bin/switchtender demo --addr 127.0.0.1:${DEMO_PORT} --anchor-tsa ""`,
       url: `${DEMO}/healthz`,
       // The demo seeds before it serves, and the seed runs real playbooks, two weeks of nightly
       // audits among them. In a CI container that took longer than two minutes.
