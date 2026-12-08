@@ -88,3 +88,39 @@ func TestBlockedRefusesNonLinkLocalMetadataEndpoints(t *testing.T) {
 		})
 	}
 }
+
+// TestBlockedSeesThroughNAT64 pins the NAT64 forms of refused addresses. A NAT64 gateway connects to
+// the IPv4 address in an address's last four bytes, so 64:ff9b::a9fe:a9fe reached the metadata
+// service at 169.254.169.254 on an IPv6-only network while the plain address was refused.
+func TestBlockedSeesThroughNAT64(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Address     string
+		WantBlocked bool
+		WantOffHost bool
+	}{{ // Test 0: The metadata service through the well-known prefix.
+		Address: "[64:ff9b::a9fe:a9fe]:80", WantBlocked: true, WantOffHost: true,
+	}, { // Test 1: The Alibaba metadata service through the well-known prefix.
+		Address: "[64:ff9b::6464:64c8]:80", WantBlocked: true, WantOffHost: true,
+	}, { // Test 2: The metadata service through a local-use NAT64 prefix.
+		Address: "[64:ff9b:1::a9fe:a9fe]:80", WantBlocked: true, WantOffHost: true,
+	}, { // Test 3: Loopback through NAT64 is refused off host, as plain loopback is.
+		Address: "[64:ff9b::7f00:1]:80", WantBlocked: false, WantOffHost: true,
+	}, { // Test 4: A public address through NAT64 is dialed.
+		Address: "[64:ff9b::8.8.8.8]:443", WantBlocked: false, WantOffHost: false,
+	}, { // Test 5: An ordinary IPv6 address is untouched.
+		Address: "[2001:db8::a9fe:a9fe]:443", WantBlocked: false, WantOffHost: false,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			if got := Blocked(test.Address) != nil; got != test.WantBlocked {
+				t.Errorf("Blocked(%q) blocked = %v, want %v", test.Address, got, test.WantBlocked)
+			}
+			if got := BlockedOffHost(test.Address) != nil; got != test.WantOffHost {
+				t.Errorf("BlockedOffHost(%q) blocked = %v, want %v", test.Address, got,
+					test.WantOffHost)
+			}
+		})
+	}
+}

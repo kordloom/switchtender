@@ -40,6 +40,20 @@ func Blocked(address string) error {
 	if ip == nil {
 		return fmt.Errorf("could not parse resolved address %q", host)
 	}
+	// A NAT64 address carries an IPv4 address in its last four bytes, and a NAT64 gateway connects
+	// to that address. 64:ff9b::a9fe:a9fe reaches 169.254.169.254 through one, so the IPv4 address
+	// inside is held to the same rules as the address itself.
+	if v4 := nat64IPv4(ip); v4 != nil {
+		if err := blockedIP(v4); err != nil {
+			return fmt.Errorf("resolved address %q is a NAT64 form of %s: %w", host, v4, err)
+		}
+	}
+	return blockedIP(ip)
+}
+
+// blockedIP reports why ip must not be dialed, or nil when it may be.
+func blockedIP(ip net.IP) error {
+	host := ip.String()
 	if ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
 		return fmt.Errorf("resolved address %q is not allowed", host)
 	}
@@ -52,6 +66,37 @@ func Blocked(address string) error {
 	for _, meta := range metadataIPs {
 		if ip.Equal(meta) {
 			return fmt.Errorf("resolved address %q is a cloud metadata endpoint", host)
+		}
+	}
+	return nil
+}
+
+// nat64Prefixes are the NAT64 prefixes whose addresses embed an IPv4 address in their last four
+// bytes: the well-known prefix and the local-use range operators carve /96 prefixes from.
+var nat64Prefixes = []*net.IPNet{
+	mustCIDR("64:ff9b::/96"),
+	mustCIDR("64:ff9b:1::/48"),
+}
+
+// mustCIDR parses a CIDR literal this package names, panicking on a typo.
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic("safedial: " + err.Error())
+	}
+	return n
+}
+
+// nat64IPv4 returns the IPv4 address a NAT64 address embeds, or nil when ip is not in a NAT64
+// prefix.
+func nat64IPv4(ip net.IP) net.IP {
+	ip16 := ip.To16()
+	if ip16 == nil || ip.To4() != nil {
+		return nil
+	}
+	for _, p := range nat64Prefixes {
+		if p.Contains(ip16) {
+			return net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15])
 		}
 	}
 	return nil
@@ -118,7 +163,7 @@ func BlockedOffHost(address string) error {
 	if err != nil {
 		return fmt.Errorf("split resolved address: %w", err)
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || nat64IPv4(ip).IsLoopback()) {
 		return fmt.Errorf("resolved address %q is this server itself", host)
 	}
 	return nil
