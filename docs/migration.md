@@ -27,12 +27,14 @@ attempt one. This is the summary a preview of a small AWX export prints:
       Needs a secret:     4 credential shells, because an export never carries secret values
       Does not come across: 1
           - project "Manual" skipped: only git projects import (scm_type="")
-      Worth reviewing:    7
+      Worth reviewing:    9
           - credential "prod-ssh" needs its secret re-entered; an export never carries secret values. Its non-secret settings (become_method=sudo, become_user=root, user=deploy) were stored on the credential
           - credential "vault-pw" needs its secret re-entered; an export never carries secret values
           - credential "aws-keys" needs its secret re-entered; an export never carries secret values. Its non-secret settings (region=us-east-1, username=AKIAEXAMPLE) were stored on the credential
           - credential "gh-token" needs its secret re-entered; an export never carries secret values
+          - inventory "Production" is fed by 2 sources in AWX, and an inventory here is refreshed by one source, so source "Cloud hosts" maintains an inventory of its own named "Cloud hosts (dynamic)". Templates that target "Production" keep the hosts imported with it and are not refreshed
           - inventory source "Legacy EC2" imports the "ec2" plugin as its source; point it at a plugin config file before refreshing
+          - inventory "Production" is fed by 2 sources in AWX, and an inventory here is refreshed by one source, so source "Legacy EC2" maintains an inventory of its own named "Legacy EC2 (dynamic)". Templates that target "Production" keep the hosts imported with it and are not refreshed
           - schedule "Nightly" from this AWX export fires template "Deploy Web", whose survey has no usable default for the required question "region", so each fire stops with that reason and starts no run. Give the question a default on the template
           - schedule "Every 3 days" from this AWX export fires template "Deploy Web", whose survey has no usable default for the required question "region", so each fire stops with that reason and starts no run. Give the question a default on the template
 

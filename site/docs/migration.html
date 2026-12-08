@@ -96,12 +96,14 @@ attempt one. This is the summary a preview of a small AWX export prints:</p>
   Needs a secret:     4 credential shells, because an export never carries secret values
   Does not come across: 1
       - project &quot;Manual&quot; skipped: only git projects import (scm_type=&quot;&quot;)
-  Worth reviewing:    7
+  Worth reviewing:    9
       - credential &quot;prod-ssh&quot; needs its secret re-entered; an export never carries secret values. Its non-secret settings (become_method=sudo, become_user=root, user=deploy) were stored on the credential
       - credential &quot;vault-pw&quot; needs its secret re-entered; an export never carries secret values
       - credential &quot;aws-keys&quot; needs its secret re-entered; an export never carries secret values. Its non-secret settings (region=us-east-1, username=AKIAEXAMPLE) were stored on the credential
       - credential &quot;gh-token&quot; needs its secret re-entered; an export never carries secret values
+      - inventory &quot;Production&quot; is fed by 2 sources in AWX, and an inventory here is refreshed by one source, so source &quot;Cloud hosts&quot; maintains an inventory of its own named &quot;Cloud hosts (dynamic)&quot;. Templates that target &quot;Production&quot; keep the hosts imported with it and are not refreshed
       - inventory source &quot;Legacy EC2&quot; imports the &quot;ec2&quot; plugin as its source; point it at a plugin config file before refreshing
+      - inventory &quot;Production&quot; is fed by 2 sources in AWX, and an inventory here is refreshed by one source, so source &quot;Legacy EC2&quot; maintains an inventory of its own named &quot;Legacy EC2 (dynamic)&quot;. Templates that target &quot;Production&quot; keep the hosts imported with it and are not refreshed
       - schedule &quot;Nightly&quot; from this AWX export fires template &quot;Deploy Web&quot;, whose survey has no usable default for the required question &quot;region&quot;, so each fire stops with that reason and starts no run. Give the question a default on the template
       - schedule &quot;Every 3 days&quot; from this AWX export fires template &quot;Deploy Web&quot;, whose survey has no usable default for the required question &quot;region&quot;, so each fire stops with that reason and starts no run. Give the question a default on the template
 </code></pre>
