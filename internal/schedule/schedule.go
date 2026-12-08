@@ -7,6 +7,7 @@ package schedule
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -452,40 +453,89 @@ func nextCronFire(spec string, after time.Time, setting string) (time.Time, erro
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", ErrBadCron, err)
 	}
-	next := sched.Next(after)
-	if next.IsZero() {
+	// An interval schedule counts elapsed real time from the last fire, so it has no wall clock to
+	// repeat or to lose and neither daylight-saving rule applies to it. This parser accepts
+	// intervals well under a minute, which the minute-granular repeat rule below would read as a
+	// zone rewind.
+	if _, interval := sched.(cron.ConstantDelaySchedule); interval {
+		return sched.Next(after), nil
+	}
+	shadow, err := cron.ParseStandard(utcSpec(spec))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%w: %w", ErrBadCron, err)
+	}
+	next, ok := nextWallFire(shadow, cronZone(sched, after), after, setting)
+	if !ok {
 		return time.Time{}, fmt.Errorf("%w: %q parses but never comes due, so it would be read as "+
 			"due on every tick", ErrBadCron, spec)
 	}
-	// An interval schedule counts elapsed real time from the last fire, so it has no wall clock to
-	// repeat or to lose and neither daylight-saving correction below applies to it. Both are written
-	// for minute-granular cron slots, and an interval is not minute-granular: this parser accepts
-	// intervals well under a minute, so the repeat guard read every second fire of "@every 30s" as a
-	// zone rewind and dropped it, every day of the year rather than the one it was written for.
-	if _, interval := sched.(cron.ConstantDelaySchedule); interval {
-		return next, nil
-	}
-	zone := cronZone(sched, after)
-	// On the day a zone falls back, the same local minute comes round twice, an hour apart, and the
-	// cron library returns both. The scheduler advances from the moment it fired, so a nightly job
-	// inside the repeated hour fired, advanced to the same wall-clock minute in the new offset, and
-	// fired again: two full executions of the same non-idempotent playbook on one nominal day. A
-	// cron slot is minute-granular, so two distinct instants sharing a local minute can only be that
-	// repeat, and the second one is skipped. Every spring-forward setting keeps this.
-	if sameLocalMinute(next.In(zone), after.In(zone)) {
-		next = sched.Next(next)
-		if next.IsZero() {
-			return time.Time{}, fmt.Errorf("%w: %q parses but never comes due after the "+
-				"daylight-saving repeat", ErrBadCron, spec)
+	return next.In(after.Location()), nil
+}
+
+// nextWallFire returns the first instant after the given time at which an expression, read as wall
+// clock readings in loc, fires under setting, and whether there is one.
+//
+// The cron library is asked only for wall clock readings, on a clock that never moves, and each
+// reading is placed in loc here by wallInstants. Asked for instants in loc itself, the library
+// misplaced readings near a change of the clocks in zones it does not expect: in Pacific/Chatham,
+// whose clocks go back at 03:45, a 03:45 slot came back as the same 02:45 on every ask, so the job
+// fired over and over, and in Australia/Lord_Howe, whose clocks go back half an hour, a nightly
+// 22:00 lost the next day. The corrections layered on top of it could not see either.
+//
+// On the night the clocks go back a reading is shown twice and is a candidate at both instants. The
+// second is passed over when it shows the same minute as the asked-about time, which is the minute
+// the scheduler just fired: a nightly 01:30 fires once that night, and a cadence finer than an hour
+// still fires through the repeated hour, since each of its fires shows a different minute from the
+// one before.
+//
+// The walk starts at the earliest reading that could be placed after the asked-about time, which is
+// that time plus the lowest offset in force near it, and stops once no later reading can be placed
+// before the best instant found: past the reading that found it by the width of the offsets near it.
+func nextWallFire(shadow cron.Schedule, loc *time.Location, after time.Time,
+	setting string) (time.Time, bool) {
+	low, _ := offsetSpan(loc, after.Unix())
+	from := time.Unix(after.Unix()+int64(low)-1, 0).UTC()
+	var best time.Time
+	stop := int64(math.MaxInt64)
+	shown := after.In(loc)
+	for range wallWalkLimit {
+		wall := shadow.Next(from)
+		if wall.IsZero() || wall.Unix() > stop {
+			break
+		}
+		from = wall
+		for _, at := range wallInstants(wall.Unix(), loc, setting) {
+			if !at.After(after) || sameLocalMinute(at, shown) {
+				continue
+			}
+			if best.IsZero() || at.Before(best) {
+				best = at
+				lo, hi := offsetSpan(loc, at.Unix())
+				stop = wall.Unix() + int64(hi-lo)
+			}
 		}
 	}
-	// The other transition loses a fire rather than doubling one. On the day a zone springs forward
-	// the scheduled wall clock may not exist at all, and the cron library steps over the whole day to
-	// the next one, so a nightly job set for the skipped hour simply does not run that day, silently
-	// and once a year. Firing at the instant the clock jumped is the closest real time to what was
-	// asked for, and it is what a person who wrote "run at 02:00 nightly" means on the one night
-	// 02:00 is not a time. That is the default; the schedule's setting can choose otherwise.
-	return cronSpringForward(spec, zone, after, next, setting).In(after.Location()), nil
+	return best, !best.IsZero()
+}
+
+// wallWalkLimit bounds the readings one nextWallFire call is handed. An expression firing every
+// minute is handed the readings across the widest gap between offsets near the answer twice over,
+// a few hundred at most in any real zone.
+const wallWalkLimit = 4096
+
+// spanReach is how far either side of an instant offsetSpan looks. A reading and the instant it is
+// placed at differ by an offset, at most fourteen hours, so every instant the walk compares lies
+// well inside it.
+const spanReach = 3 * 24 * 3600
+
+// offsetSpan returns the lowest and highest offsets loc takes within spanReach of the Unix second
+// at.
+func offsetSpan(loc *time.Location, at int64) (int, int) {
+	low, high := math.MaxInt, math.MinInt
+	for _, p := range zonePeriods(loc, at-spanReach, at+spanReach) {
+		low, high = min(low, p.offset), max(high, p.offset)
+	}
+	return low, high
 }
 
 // checkSpec refuses the two expressions the cron parser does not turn away on its own, before it is
@@ -545,71 +595,6 @@ func checkInterval(expr string) error {
 			"tick", ErrBadCron, expr)
 	}
 	return nil
-}
-
-// skippedBySpringForward reports the instant to fire at when loc, the zone the expression is read
-// in, jumped over the scheduled wall clock between after and next, and whether that happened at
-// all.
-//
-// It only looks when the offset actually grew across the gap, so an ordinary advance does no extra
-// work. The schedule is then re-read in UTC, which has no transitions, to learn the wall clock the
-// expression would have picked had the clocks not moved. Interpreting that wall clock back in the
-// real zone is what answers the question: Go resolves a local time that does not exist to the
-// instant the jump landed on, so a slot inside the lost hour comes back as the transition itself,
-// and a slot outside it comes back unchanged and is left alone.
-func skippedBySpringForward(spec string, loc *time.Location, after, next time.Time) (time.Time, bool) {
-	_, afterOffset := after.In(loc).Zone()
-	_, nextOffset := next.In(loc).Zone()
-	if nextOffset <= afterOffset {
-		return time.Time{}, false
-	}
-	shadow, err := cron.ParseStandard(utcSpec(spec))
-	if err != nil {
-		return time.Time{}, false
-	}
-	local := after.In(loc)
-	asUTC := time.Date(local.Year(), local.Month(), local.Day(), local.Hour(), local.Minute(),
-		local.Second(), local.Nanosecond(), time.UTC)
-	wall := shadow.Next(asUTC)
-	if wall.IsZero() {
-		return time.Time{}, false
-	}
-	// Whether that wall clock exists in the real zone. Reading it back is only the test, never the
-	// answer: Go resolves a time the jump erased by applying an offset, and which side it lands on is
-	// not something to depend on. Here it lands an hour before the jump, which is earlier than the
-	// schedule asked for rather than later.
-	probe := time.Date(wall.Year(), wall.Month(), wall.Day(), wall.Hour(), wall.Minute(),
-		wall.Second(), wall.Nanosecond(), loc)
-	if probe.Hour() == wall.Hour() && probe.Minute() == wall.Minute() {
-		return time.Time{}, false
-	}
-	jump := transitionInstant(after, next, loc, afterOffset)
-	if jump.IsZero() || !jump.After(after) || !jump.Before(next) {
-		return time.Time{}, false
-	}
-	return jump, true
-}
-
-// transitionInstant returns the first second between after and next whose zone offset is no longer
-// the one in force at after, which is the moment the clocks jumped.
-//
-// A binary search rather than a table lookup, because the standard library exposes no transition
-// list. Second granularity is enough: a zone change lands on a whole second, and a cron slot is
-// minute-granular.
-func transitionInstant(after, next time.Time, loc *time.Location, beforeOffset int) time.Time {
-	lo, hi := after.In(loc).Truncate(time.Second), next.In(loc).Truncate(time.Second)
-	if _, off := hi.Zone(); off == beforeOffset {
-		return time.Time{}
-	}
-	for hi.Sub(lo) > time.Second {
-		mid := lo.Add(hi.Sub(lo) / 2)
-		if _, off := mid.Zone(); off == beforeOffset {
-			lo = mid
-		} else {
-			hi = mid
-		}
-	}
-	return hi
 }
 
 // utcSpec returns spec with its zone descriptor replaced by UTC, so the same expression can be read

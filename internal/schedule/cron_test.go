@@ -298,36 +298,26 @@ func TestSameLocalMinuteOnlyReportsAZoneRewind(t *testing.T) {
 	}
 }
 
-// TestTransitionInstantFindsTheMomentTheClocksMoved pins the binary search that answers when a zone
-// jumped, which is the instant a schedule inside the lost hour fires at.
+// TestASkippedSlotFiresOnTheExactSecondTheClocksJump pins the instant a slot inside the lost hour
+// fires at under the default setting: the jump itself, to the nanosecond.
 //
-// A wrong answer here fires a nightly job at some arbitrary time on the transition day, and a zero
-// answer loses the run entirely, so the search has to land on the exact second and has to report
-// nothing when there was no transition to find.
-func TestTransitionInstantFindsTheMomentTheClocksMoved(t *testing.T) {
+// The jump was found by a binary search that stopped within a second of it, at whatever fraction
+// of a second the halving landed on, so a 02:00 Chicago job fired at 03:00:00.5 and the test that
+// pinned the search allowed for it. The jump is now read from the zone's own offset periods.
+func TestASkippedSlotFiresOnTheExactSecondTheClocksJump(t *testing.T) {
 	t.Parallel()
-	chicago, err := time.LoadLocation("America/Chicago")
-	if err != nil {
-		t.Fatalf("the zone database is embedded, so a zone that will not load is a "+
-			"real failure: %v", err)
-	}
+	chicago := schZone(t, "America/Chicago")
 	// Chicago jumps from 01:59:59 CST to 03:00:00 CDT on 2026-03-08.
 	jump := time.Date(2026, 3, 8, 8, 0, 0, 0, time.UTC)
-	before := time.Date(2026, 3, 7, 12, 0, 0, 0, chicago)
-	after := time.Date(2026, 3, 9, 12, 0, 0, 0, chicago)
-	_, beforeOffset := before.Zone()
-
-	// The search is second-granular by design, so it lands on the jump or within a second past it,
-	// never before it: the instant it reports has to be one where the new offset is already in force.
-	got := transitionInstant(before, after, chicago, beforeOffset)
-	if delta := got.Sub(jump); delta < 0 || delta >= time.Second {
-		t.Errorf("transitionInstant() = %v, want the jump at %v within a second", got.UTC(), jump)
-	}
-	// A window with no transition in it reports nothing rather than guessing.
-	quiet := time.Date(2026, 7, 1, 12, 0, 0, 0, chicago)
-	_, quietOffset := quiet.Zone()
-	if got := transitionInstant(quiet, quiet.AddDate(0, 0, 2), chicago, quietOffset); !got.IsZero() {
-		t.Errorf("transitionInstant() = %v over a window with no transition, want the zero time", got)
+	for _, spec := range []string{"0 2 * * *", "30 2 * * *", "59 2 * * *"} {
+		got, err := NextFire("CRON_TZ=America/Chicago "+spec, time.Date(2026, 3, 7, 12, 0, 0, 0, chicago))
+		if err != nil {
+			t.Fatalf("NextFire(%q) error = %v", spec, err)
+		}
+		if !got.Equal(jump) {
+			t.Errorf("NextFire(%q) = %v, want the jump at %v exactly", spec,
+				got.UTC().Format(time.RFC3339Nano), jump.Format(time.RFC3339Nano))
+		}
 	}
 }
 

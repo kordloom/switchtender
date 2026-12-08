@@ -2,18 +2,11 @@ package schedule
 
 import (
 	"errors"
-	"math"
 	"slices"
 	"time"
 
 	"github.com/robfig/cron/v3"
 )
-
-// jumpLookback is how far before the asked-about time the search for a clock jump starts. A time
-// the clocks skipped is fired at most the length of the jump after the jump itself, and no zone
-// jumps by more than a few hours, so a jump further back than this cannot place a fire after that
-// time.
-const jumpLookback = 36 * time.Hour
 
 // cronZone returns the zone a parsed cron expression is read in: the zone its descriptor names, or
 // for an expression with none, the zone of the time it is asked about, which is how the cron
@@ -24,70 +17,6 @@ func cronZone(sched cron.Schedule, after time.Time) *time.Location {
 		return spec.Location
 	}
 	return after.Location()
-}
-
-// cronSpringForward returns the instant a cron expression read in loc fires at after the given
-// time, given next, the answer the cron library gave. The library steps over a wall time the clocks
-// skipped, which is the skip setting as it stands. The jump setting fires at the instant the clock
-// jumped instead, and the later setting reads the skipped time with the offset in force before the
-// jump, as AWX reads a recurrence rule.
-func cronSpringForward(spec string, loc *time.Location, after, next time.Time, setting string) time.Time {
-	switch setting {
-	case SpringForwardSkip:
-	case SpringForwardLater:
-		if shifted, ok := shiftedBySpringForward(spec, loc, after, next); ok {
-			return shifted
-		}
-	default:
-		if jumped, ok := skippedBySpringForward(spec, loc, after, next); ok {
-			return jumped
-		}
-	}
-	return next
-}
-
-// shiftedBySpringForward reports the instant to fire at under the later setting: the earliest wall
-// clock the expression names that loc skipped, read with the offset in force before the jump, that
-// lands after after and no later than next, and whether there is one.
-//
-// A time read that way lands inside the stretch just after the jump, so a skipped slot can land
-// after real slots that come once the clocks have moved, and a skipped slot can land on the same
-// instant as a real one, which then fires once. Every jump near the answer is asked on its own, for
-// the first skipped slot landing after the asked-about time, rather than only a jump lying between
-// that time and next: the second of two skipped slots lands after the first has fired, and by then
-// the time the scheduler asks about is already past the jump.
-func shiftedBySpringForward(spec string, loc *time.Location, after, next time.Time) (time.Time, bool) {
-	shadow, err := cron.ParseStandard(utcSpec(spec))
-	if err != nil {
-		return time.Time{}, false
-	}
-	var best time.Time
-	periods := zonePeriods(loc, after.Add(-jumpLookback).Unix(), next.Unix())
-	for i := 0; i+1 < len(periods); i++ {
-		before, jumped := periods[i], periods[i+1]
-		if jumped.offset <= before.offset {
-			continue
-		}
-		// The wall clock readings the jump erased run from first up to last, held as UTC readings.
-		first := jumped.start + int64(before.offset)
-		last := jumped.start + int64(jumped.offset)
-		// A skipped reading lands after the asked-about time when it is past that time's own
-		// reading in the offset before the jump. The shadow schedule answers strictly after what it
-		// is given.
-		from := max(first-1, after.Unix()+int64(before.offset))
-		wall := shadow.Next(time.Unix(from, 0).UTC())
-		if wall.IsZero() || wall.Unix() >= last {
-			continue
-		}
-		at := time.Unix(wall.Unix()-int64(before.offset), 0).In(loc)
-		if !at.After(after) || at.After(next) {
-			continue
-		}
-		if best.IsZero() || at.Before(best) {
-			best = at
-		}
-	}
-	return best, !best.IsZero()
 }
 
 // placeWall places a zone-free wall clock in loc by the rules RFC 5545 gives for the two
@@ -101,33 +30,45 @@ func shiftedBySpringForward(spec string, loc *time.Location, after, next time.Ti
 // the two possible instants without saying which, and for a wall time inside the jump it lands an
 // hour early in practice, which would fire a 02:30 rule at 01:30 on the night clocks go forward.
 func placeWall(wall time.Time, loc *time.Location, setting string) (time.Time, bool) {
-	sec := wall.Unix()
+	at := wallInstants(wall.Unix(), loc, setting)
+	if len(at) == 0 {
+		return time.Time{}, false
+	}
+	return at[0], true
+}
+
+// wallInstants returns the instants a wall clock reading, held as Unix seconds of a UTC reading,
+// names in loc, earliest first: one on an ordinary day, two for a reading the clocks going back
+// show twice, and for a reading the clocks jumped over, the one instant setting places it at, or
+// none under skip.
+func wallInstants(sec int64, loc *time.Location, setting string) []time.Time {
 	periods := zonePeriods(loc, sec-36*3600, sec+36*3600)
-	found := int64(math.MaxInt64)
+	var out []time.Time
 	for _, p := range periods {
-		at := sec - int64(p.offset)
-		if at >= p.start && at < p.end && at < found {
-			found = at
+		if at := sec - int64(p.offset); at >= p.start && at < p.end {
+			out = append(out, time.Unix(at, 0).In(loc))
 		}
 	}
-	if found != math.MaxInt64 {
-		return time.Unix(found, 0).In(loc), true
+	if len(out) > 0 {
+		slices.SortFunc(out, func(a, b time.Time) int { return a.Compare(b) })
+		return out
 	}
 	for i := 0; i+1 < len(periods); i++ {
 		before, jump := periods[i], periods[i+1]
 		if sec >= jump.start+int64(before.offset) && sec < jump.start+int64(jump.offset) {
 			switch setting {
 			case SpringForwardSkip:
-				return time.Time{}, false
+				return nil
 			case SpringForwardJump:
-				return time.Unix(jump.start, 0).In(loc), true
+				return []time.Time{time.Unix(jump.start, 0).In(loc)}
 			}
-			return time.Unix(sec-int64(before.offset), 0).In(loc), true
+			return []time.Time{time.Unix(sec-int64(before.offset), 0).In(loc)}
 		}
 	}
+	wall := time.Unix(sec, 0).UTC()
 	y, mo, d := wall.Date()
 	h, mi, s := wall.Clock()
-	return time.Date(y, mo, d, h, mi, s, 0, loc), true
+	return []time.Time{time.Date(y, mo, d, h, mi, s, 0, loc)}
 }
 
 const (
