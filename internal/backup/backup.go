@@ -778,10 +778,9 @@ func apply(ctx context.Context, s Stores, p *payload) (Summary, error) {
 	//
 	// No license check runs here, and that is a decision rather than a gap. A backup is this
 	// install's own history, and a lapsed license must take nothing, so a Team install restoring
-	// after a lapse keeps the rules it wrote. The bypass this leaves open, hand-crafting a backup
-	// to smuggle Team policies onto a Community install, is the same act as editing the database
-	// file directly, which a self-hosted operator could always do: the license is a contract, and
-	// contracts are not enforced by making restore lose data.
+	// after a lapse keeps the rules it wrote. The license is asked where the rules are evaluated
+	// instead: a rule this install's license never covered, restored here or written into the
+	// database by hand, holds the runs its free criteria cover and does nothing it did not pay for.
 	if s.Policies != nil {
 		for _, pol := range p.Policies {
 			if err := s.Policies.Save(ctx, pol); err != nil {

@@ -86,8 +86,11 @@ type RegoProgram struct {
 	timeout time.Duration
 	// warn is what the warn rule does: RegoWarnHold or RegoWarnNote.
 	warn string
-	// compiled evaluates the bundle, nil in a build that cannot.
+	// compiled evaluates the bundle, nil in a build that cannot or under a license that does not
+	// cover it.
 	compiled paid.RegoProgram
+	// unavailable is the hold reason when compiled is nil, RegoUnavailableReason when empty.
+	unavailable string
 }
 
 // regoSettings are what a Rego policy sets beside its modules in the policy file. They change what
@@ -266,6 +269,15 @@ func (p *RegoProgram) Timeout() time.Duration { return p.timeout }
 // gives is the hold RegoUnavailableReason names.
 func (p *RegoProgram) Evaluable() bool { return p.compiled != nil }
 
+// unlicensed returns a copy of p that evaluates nothing and holds every run for why, the way a
+// build without the compiler holds it. It is how a Rego policy the license does not cover is read.
+func (p *RegoProgram) unlicensed(why string) *RegoProgram {
+	cp := *p
+	cp.compiled = nil
+	cp.unavailable = why
+	return &cp
+}
+
 // regoProgramJSON is how a program travels: to a relay worker, which compiles it again, and to the
 // API, which shows what is in force.
 type regoProgramJSON struct {
@@ -386,7 +398,11 @@ func (p *RegoProgram) decide(r *run.Run) RegoDecision {
 		return RegoDecision{Err: fmt.Errorf("%w: the program was never compiled", ErrRego)}
 	}
 	if p.compiled == nil {
-		return RegoDecision{Hold: []string{RegoUnavailableReason}}
+		why := p.unavailable
+		if why == "" {
+			why = RegoUnavailableReason
+		}
+		return RegoDecision{Hold: []string{why}}
 	}
 	return p.compiled.Evaluate(r)
 }

@@ -54,9 +54,13 @@ func EngineRegistered() bool { return engineSlot.Registered() }
 // communityEngine is the rule engine of a build without the paid module. It fails closed: a rule it
 // cannot evaluate holds every run the rule's free criteria cover, its actor and account scope
 // ignored, labeled with the tier that would evaluate it, and refuses nothing. A deny it cannot
-// evaluate holds, a floor it cannot read applies, and a distinct-approver flag on any rule covering
-// the run is enforced. That keeps the promise that a restored backup carries its policies back on
-// any tier, without evaluating what Community did not buy.
+// evaluate holds and a floor it cannot read applies. That keeps the promise that a restored backup
+// carries its policies back on any tier, without evaluating what Community did not buy.
+//
+// The rules reach it through licensedView, which has already reduced every rule the license does
+// not cover to a plain hold, so a distinct-approver flag arrives here only on a rule a license
+// covers. Its handling of advanced rules below stays as the fail-closed reading for any caller
+// that skips the view.
 type communityEngine struct{}
 
 // Denying returns the Rego policy that refuses r or could not decide. No criteria rule refuses: deny

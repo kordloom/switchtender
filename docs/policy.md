@@ -601,6 +601,12 @@ or Pro install whose policy file lists a Rego policy refuses to load it and name
 the tier, the same refusal it gives a distinct-approver rule. A lapsed Team license keeps serving
 the policies it was serving.
 
+The license is asked where a rule is evaluated as well as where it is written. A paid rule the
+license does not cover that reaches the database another way, from a restored backup or a direct
+edit, holds every run its other criteria cover and does nothing more: it never refuses, never
+narrows to an actor or an account, never applies a floor, and never demands a second approver. The
+hold names the license that would evaluate it.
+
 Rego policies are read only from the policy file. The API does not create them, and a backup
 carrying one is refused at restore.
 
