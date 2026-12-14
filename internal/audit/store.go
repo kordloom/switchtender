@@ -265,6 +265,24 @@ func (m *memStore) List(_ context.Context, limit int) ([]*Entry, error) {
 	return out, nil
 }
 
+// ListWithoutBeats returns up to limit entries that are not span beats, newest first.
+func (m *memStore) ListWithoutBeats(_ context.Context, limit int) ([]*Entry, error) {
+	if limit < 1 {
+		limit = 1
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []*Entry{}
+	for _, e := range m.entries {
+		if IsSpanMarker(e) {
+			continue
+		}
+		cp := *e
+		out = append(out, &cp)
+	}
+	return MergeWithoutBeats(out, nil, limit), nil
+}
+
 // Entry returns a copy of the entry with this id, or ErrEntryNotFound.
 func (m *memStore) Entry(_ context.Context, id string) (*Entry, error) {
 	m.mu.RLock()

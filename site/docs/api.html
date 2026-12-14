@@ -872,7 +872,7 @@ either licensed or absent.</li>
 <tr>
 <td>GET</td>
 <td><code>/v1/audit</code></td>
-<td>A page of the mutation trail, admin only. <code>?limit=</code> up to 1000, default 100; <code>has_more</code> reports whether older entries remain.</td>
+<td>A page of the mutation trail, admin only. <code>?limit=</code> up to 1000, default 100; <code>has_more</code> reports whether older entries remain. <code>?exclude_beats=true</code> leaves out span beats, with the limit and <code>has_more</code> counting only the entries left.</td>
 </tr>
 <tr>
 <td>GET</td>

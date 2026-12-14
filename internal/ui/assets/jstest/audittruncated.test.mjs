@@ -80,6 +80,7 @@ test("a whole audit trail exports normally and says nothing about truncation", a
 
 test("the audit page asks for the page size it reports back to the reader", async () => {
 	const page = await mountAudit(true);
-	assert.deepEqual(page.net.urls, ["/v1/audit?limit=" + page.app.AUDIT_PAGE]);
+	assert.deepEqual(page.net.urls,
+		["/v1/audit?limit=" + page.app.AUDIT_PAGE + "&exclude_beats=true"]);
 	page.net.assertClean();
 });

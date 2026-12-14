@@ -1,8 +1,11 @@
 package audit
 
 import (
+	"cmp"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -175,6 +178,37 @@ func SpanScanLimit(limit int) int {
 		return math.MaxInt
 	}
 	return limit*factor + floor
+}
+
+// MergeWithoutBeats builds the newest-first page of at most limit entries that ListWithoutBeats
+// returns, from two reads a store can make cheaply. others is the newest limit entries that do not
+// wear the span actor and method together, newest first. marked is every entry that does wear
+// them, at least down to the oldest entry in others when others is a full page, in any order.
+//
+// The split exists because the database can match the marker pair but not the round-trip test that
+// makes an entry a beat. Filtering on the pair alone would let anyone who can append an entry as
+// actor "span" with method "SPAN" hide it from the default view of the trail, so the marked entries
+// are judged here and a near-miss is merged back in its place.
+func MergeWithoutBeats(others, marked []*Entry, limit int) []*Entry {
+	if limit < 1 {
+		limit = 1
+	}
+	out := slices.Clone(others)
+	for _, e := range marked {
+		if !IsSpanMarker(e) {
+			out = append(out, e)
+		}
+	}
+	slices.SortFunc(out, func(a, b *Entry) int {
+		if a.Seq != b.Seq {
+			return cmp.Compare(b.Seq, a.Seq)
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out
 }
 
 // NewSpanEntry builds the chain entry for one beat. It is appended like any mutation, so the

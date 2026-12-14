@@ -84,6 +84,9 @@ func Contract(t *testing.T, rawStore func() audit.Store) {
 	t.Run("span beats query filters and limits store-side", func(t *testing.T) {
 		testSpanBeatsQuery(t, newStore())
 	})
+	t.Run("listing without beats filters store-side and keeps a near-miss", func(t *testing.T) {
+		testListWithoutBeats(t, newStore())
+	})
 	t.Run("content and actor fields round trip and are committed", func(t *testing.T) {
 		testCommittedFields(t, newStore())
 	})
@@ -486,6 +489,92 @@ func testSpanBeatsQuery(t *testing.T, store audit.Store) {
 	}
 	if len(three) != 3 {
 		t.Fatalf("SpanBeats(3) len = %d, want 3: the near-miss must not use up a slot", len(three))
+	}
+}
+
+// testListWithoutBeats verifies ListWithoutBeats leaves out exactly the well-formed span beats,
+// newest first, with the limit counting only what it returns. A near-miss entry wearing the span
+// actor and method stays on the page, since a filter on the marker pair alone would let anyone who
+// can append such an entry hide it from the default view of the trail.
+func testListWithoutBeats(t *testing.T, store audit.Store) {
+	t.Helper()
+	ctx := context.Background()
+	base := time.Date(2026, 7, 6, 0, 0, 0, 0, time.UTC)
+
+	empty, err := store.ListWithoutBeats(ctx, 10)
+	if err != nil {
+		t.Fatalf("ListWithoutBeats() on an empty store error = %v", err)
+	}
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("ListWithoutBeats() on an empty store = %v, want a non-nil empty slice", empty)
+	}
+
+	// The chain, by seq: 1 mutation, 2 beat, 3 near-miss, 4 beat, 5 mutation, 6 beat,
+	// 7 mutation, 8 beat.
+	at := base
+	step := func() time.Time {
+		at = at.Add(time.Minute)
+		return at
+	}
+	mutation := func() {
+		t.Helper()
+		if err := store.Append(ctx, &audit.Entry{
+			ID: audit.NewID(), At: step(), Actor: "root", Method: "POST", Path: "/runs",
+		}); err != nil {
+			t.Fatalf("Append() error = %v", err)
+		}
+	}
+	beat := func() {
+		t.Helper()
+		if _, err := store.AppendSpanBeat(ctx, step(), 60); err != nil {
+			t.Fatalf("AppendSpanBeat() error = %v", err)
+		}
+	}
+	mutation()
+	beat()
+	if err := store.Append(ctx, &audit.Entry{
+		ID: audit.NewID(), At: step(),
+		Actor: audit.SpanActor, Method: audit.SpanMethod, Path: "/span/9?count=0",
+	}); err != nil {
+		t.Fatalf("Append() of a near-miss entry error = %v", err)
+	}
+	beat()
+	mutation()
+	beat()
+	mutation()
+	beat()
+
+	tests := []struct {
+		// Limit is the page size asked for.
+		Limit int
+		// WantSeqs is the sequence of every entry returned, in order.
+		WantSeqs []int64
+	}{{ // Test 0: Every entry that is not a beat, newest first, the near-miss among them.
+		Limit: 10, WantSeqs: []int64{7, 5, 3, 1},
+	}, { // Test 1: A full page of ordinary entries skips the beats between them.
+		Limit: 2, WantSeqs: []int64{7, 5},
+	}, { // Test 2: The near-miss takes its place on a page the ordinary entries alone would fill.
+		Limit: 3, WantSeqs: []int64{7, 5, 3},
+	}, { // Test 3: A limit below one reads as one.
+		Limit: 0, WantSeqs: []int64{7},
+	}}
+	for testNum, test := range tests {
+		got, err := store.ListWithoutBeats(ctx, test.Limit)
+		if err != nil {
+			t.Fatalf("test %d: ListWithoutBeats(%d) error = %v", testNum, test.Limit, err)
+		}
+		seqs := make([]int64, 0, len(got))
+		for _, e := range got {
+			if audit.IsSpanMarker(e) {
+				t.Errorf("test %d: ListWithoutBeats(%d) returned beat at seq %d", testNum, test.Limit,
+					e.Seq)
+			}
+			seqs = append(seqs, e.Seq)
+		}
+		if diff := cmp.Diff(test.WantSeqs, seqs); diff != "" {
+			t.Errorf("test %d: ListWithoutBeats(%d) seqs mismatch (-want +got):\n%s", testNum,
+				test.Limit, diff)
+		}
 	}
 }
 

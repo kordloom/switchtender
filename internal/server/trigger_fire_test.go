@@ -55,6 +55,11 @@ func (a *recordingAudits) SpanBeats(context.Context, int) ([]*audit.Entry, error
 // List returns nothing.
 func (a *recordingAudits) List(context.Context, int) ([]*audit.Entry, error) { return nil, nil }
 
+// ListWithoutBeats returns nothing.
+func (a *recordingAudits) ListWithoutBeats(context.Context, int) ([]*audit.Entry, error) {
+	return nil, nil
+}
+
 // Chain returns nothing.
 func (a *recordingAudits) Chain(context.Context) ([]*audit.Entry, error) { return nil, nil }
 

@@ -307,6 +307,41 @@ ORDER BY seq DESC LIMIT $1`
 	return scanAudit(rows)
 }
 
+// ListWithoutBeats returns up to limit entries that are not span beats, newest first. The first
+// read takes the newest rows that do not wear the span marker pair, and the second takes the rows
+// that do, back to the oldest of the first read when it filled a page, so a near-miss among them is
+// kept. See audit.MergeWithoutBeats.
+func (s *auditStore) ListWithoutBeats(ctx context.Context, limit int) ([]*audit.Entry, error) {
+	if limit < 1 {
+		limit = 1
+	}
+	const others = `SELECT id, at, actor, actor_type, on_behalf_of, method, path, content_digest, seq, prev_hash, hash, nonce, install_id FROM audit_entries
+WHERE NOT (actor = $1 AND method = $2) ORDER BY seq DESC LIMIT $3`
+	rows, err := s.db.QueryContext(ctx, others, audit.SpanActor, audit.SpanMethod, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list audit entries without beats: %w", err)
+	}
+	page, err := scanAudit(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list audit entries without beats: %w", err)
+	}
+	var floor int64
+	if len(page) == limit {
+		floor = page[len(page)-1].Seq
+	}
+	const marked = `SELECT id, at, actor, actor_type, on_behalf_of, method, path, content_digest, seq, prev_hash, hash, nonce, install_id FROM audit_entries
+WHERE actor = $1 AND method = $2 AND seq > $3 ORDER BY seq DESC`
+	rows, err = s.db.QueryContext(ctx, marked, audit.SpanActor, audit.SpanMethod, floor)
+	if err != nil {
+		return nil, fmt.Errorf("list audit entries without beats: %w", err)
+	}
+	spans, err := scanAudit(rows)
+	if err != nil {
+		return nil, fmt.Errorf("list audit entries without beats: %w", err)
+	}
+	return audit.MergeWithoutBeats(page, spans, limit), nil
+}
+
 // Entry returns the entry with this id, read by primary key, or audit.ErrEntryNotFound.
 func (s *auditStore) Entry(ctx context.Context, id string) (*audit.Entry, error) {
 	const q = `SELECT id, at, actor, actor_type, on_behalf_of, method, path, content_digest, seq, prev_hash, hash, nonce, install_id FROM audit_entries
