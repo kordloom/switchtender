@@ -100,6 +100,10 @@ type Store interface {
 	Touch(ctx context.Context, id string, at time.Time) error
 	// Delete removes the token with the given id, or returns ErrNotFound.
 	Delete(ctx context.Context, id string) error
+	// DeleteSessions removes every session token bound to the account userID except the one with
+	// id keepID, which may be empty to keep none, and returns how many it removed. Tokens of any
+	// other kind are left alone. An empty userID removes nothing, since no session is unbound.
+	DeleteSessions(ctx context.Context, userID, keepID string) (int, error)
 	// FindByHash returns the token with the given hash, or ErrNotFound.
 	FindByHash(ctx context.Context, hash string) (*Token, error)
 	// Count returns how many tokens exist, deciding whether authentication is enforced.

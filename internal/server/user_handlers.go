@@ -567,7 +567,14 @@ type updateUserRequest struct {
 
 // updateUserHandler changes an account's username, role, and optionally its password, keeping the
 // id and creation time. It rejects a username already taken by a different account.
-func updateUserHandler(users user.Store, log *zap.Logger) http.HandlerFunc {
+//
+// A new password ends every session the account has signed in with, except the caller's own when
+// the caller is changing their own password. A password is changed because it may be known to
+// someone else, and a session minted with it lived on for thirty days after the change, so whoever
+// signed in with the old password kept the account. The account's API and agent tokens are left
+// alone: each is a separate credential minted on purpose and revoked by id, and a scheduled job
+// should not stop because a person rotated a password.
+func updateUserHandler(users user.Store, tokens auth.Store, log *zap.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if users == nil {
 			respondError(w, log, http.StatusNotFound, "accounts not enabled")
@@ -637,8 +644,39 @@ func updateUserHandler(users user.Store, log *zap.Logger) http.HandlerFunc {
 			respondError(w, log, http.StatusConflict, "cannot demote the last admin")
 			return
 		}
+		if password != "" && !endOtherSessions(w, r, tokens, log, u) {
+			return
+		}
 		respondJSON(w, log, http.StatusOK, u, wantsPretty(r))
 	}
+}
+
+// endOtherSessions revokes the session tokens of u after its password changed, keeping the caller's
+// own session when the caller is u, and reports whether the request may go on. It writes the error
+// when it may not. The password is already saved by then, so the error says so, and the caller can
+// send the change again to finish ending the sessions.
+func endOtherSessions(w http.ResponseWriter, r *http.Request, tokens auth.Store, log *zap.Logger,
+	u *user.User) bool {
+	if tokens == nil {
+		return true
+	}
+	keep := ""
+	if actor, ok := actorFrom(r.Context()); ok && actor.UserID == u.ID &&
+		actor.Type == actorTypeSession {
+		keep = actor.TokenID
+	}
+	n, err := tokens.DeleteSessions(r.Context(), u.ID, keep)
+	if err != nil {
+		log.Error("server: end sessions after a password change: "+err.Error(),
+			zap.String("user_id", u.ID))
+		respondError(w, log, http.StatusInternalServerError,
+			"the password was changed, but the account's sessions could not be ended")
+		return false
+	}
+	log.Info("server: password changed: sessions ended, API and agent tokens kept",
+		zap.String("user_id", u.ID), zap.Int("sessions_ended", n),
+		zap.Bool("caller_session_kept", keep != ""))
+	return true
 }
 
 // listUsersHandler returns all accounts without password material.

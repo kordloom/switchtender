@@ -621,7 +621,9 @@ func rerunOptions(rn *run.Run) []run.SubmitOption {
 	// separate list here is what lost it the timeout and the notifications: the run would execute
 	// under the dispatcher's default cap instead of its own, and its terminal state would reach the
 	// server-wide channels but not the team the original run paged.
-	opts := rn.ExecutionOptions()
+	// A pin only the gate set is dropped, so the rerun is graded and pinned again at the commit the
+	// branch holds now. A pin an approval binds is carried.
+	opts := append(rn.ExecutionOptions(), run.WithoutGatePin())
 	// What a rerun adds on top is what belongs to the run rather than to how it executes. A shard
 	// owns its Limit, so ExecutionOptions leaves it out, but a rerun of a plain run replays the
 	// host pattern the operator chose.

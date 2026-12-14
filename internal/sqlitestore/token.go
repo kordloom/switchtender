@@ -80,6 +80,23 @@ func (s *tokenStore) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+// DeleteSessions removes the session tokens of userID other than keepID and returns how many.
+func (s *tokenStore) DeleteSessions(ctx context.Context, userID, keepID string) (int, error) {
+	if userID == "" {
+		return 0, nil
+	}
+	res, err := s.db.ExecContext(ctx, "DELETE FROM tokens WHERE user_id=? AND kind=? AND id<>?",
+		userID, auth.KindSession, keepID)
+	if err != nil {
+		return 0, fmt.Errorf("delete sessions: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("delete sessions: %w", err)
+	}
+	return int(n), nil
+}
+
 // FindByHash returns the token with the given hash, or auth.ErrNotFound.
 func (s *tokenStore) FindByHash(ctx context.Context, hash string) (*auth.Token, error) {
 	const q = "SELECT " + tokenColumns + " FROM tokens WHERE hash=?"

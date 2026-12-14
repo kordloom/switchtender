@@ -687,6 +687,7 @@ func stepRun(parent *run.Run, step run.PipelineStep, idx, attempt int, vars map[
 	// whose sync produced anything else, and a pinned pipeline whose steps were unpinned would run
 	// approved-at-a-revision work against whatever the branch holds now.
 	child.PinnedCommit = parent.PinnedCommit
+	child.PinnedByGate = parent.PinnedByGate
 	// A step runs as part of the template its pipeline was launched from, so the identity token a
 	// step mints names that template the same as the pipeline's would.
 	child.TemplateID = parent.TemplateID

@@ -79,6 +79,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	result_seal TEXT NOT NULL DEFAULT '',
 	distinct_approver INTEGER NOT NULL DEFAULT 0,
 	pinned_commit TEXT NOT NULL DEFAULT '',
+	-- Set when only the gate pinned the run, so a rerun drops the pin and is graded again.
+	pinned_by_gate INTEGER NOT NULL DEFAULT 0,
 	policy_set TEXT NOT NULL DEFAULT '',
 	actor_user_id TEXT NOT NULL DEFAULT '',
 	plan_destroys INTEGER,
@@ -1144,7 +1146,8 @@ func migrateRuns(db *sql.DB) error {
 		return fmt.Errorf("add queued_at column: %w", err)
 	}
 	for _, column := range []string{"verbosity", "forks", "diff_mode", "distinct_approver",
-		"use_fact_cache", "fact_cache_timeout", "approval_requested", "paths_by_admin"} {
+		"use_fact_cache", "fact_cache_timeout", "approval_requested", "paths_by_admin",
+		"pinned_by_gate"} {
 		if _, err := db.Exec(
 			"ALTER TABLE runs ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0"); err != nil &&
 			!strings.Contains(err.Error(), "duplicate column name") {

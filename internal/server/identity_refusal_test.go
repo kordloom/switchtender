@@ -101,6 +101,11 @@ func (s *stubTokens) Touch(context.Context, string, time.Time) error { return ni
 // Delete reports the configured delete failure.
 func (s *stubTokens) Delete(context.Context, string) error { return s.deleteErr }
 
+// DeleteSessions reports the configured delete failure.
+func (s *stubTokens) DeleteSessions(context.Context, string, string) (int, error) {
+	return 0, s.deleteErr
+}
+
 // FindByHash answers not found, so no bearer credential ever authenticates against this store.
 func (s *stubTokens) FindByHash(context.Context, string) (*auth.Token, error) {
 	return nil, auth.ErrNotFound

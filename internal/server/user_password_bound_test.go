@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/kordloom/switchtender/internal/auth"
 	"github.com/kordloom/switchtender/internal/user"
 )
 
@@ -47,7 +48,7 @@ func TestAnOverlongPasswordIsABadRequest(t *testing.T) {
 			var h http.HandlerFunc
 			req := httptest.NewRequest(test.Method, "/v1/users", strings.NewReader(test.Body))
 			if test.Method == http.MethodPut {
-				h = updateUserHandler(users, zap.NewNop())
+				h = updateUserHandler(users, auth.NewMemStore(), zap.NewNop())
 				req.SetPathValue("id", existing.ID)
 			} else {
 				h = createUserHandler(users, zap.NewNop())
