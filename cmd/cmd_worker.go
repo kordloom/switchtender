@@ -178,6 +178,9 @@ func runWorker(cmd *cobra.Command, _ []string) error {
 	if err := checkContainerChoices(); err != nil {
 		return err
 	}
+	if err := checkDefaultImage(workerAllowContainerEE, workerDefaultImage); err != nil {
+		return err
+	}
 	if err := refusePublishedKey(); err != nil {
 		return err
 	}
@@ -203,6 +206,8 @@ func runWorker(cmd *cobra.Command, _ []string) error {
 	if err := license.Allow(license.FeatureWorkers); err != nil {
 		return err
 	}
+	warnHostExecution(log, workerAllowContainerEE, workerDefaultImage, workerHolds(workerServer),
+		workerHostExecutionRemedy)
 
 	closePlugins, err := extplugin.Load(pluginsDir(workerPluginsDir), log)
 	if err != nil {
