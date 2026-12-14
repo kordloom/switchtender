@@ -36,7 +36,8 @@ func seedNightlyHistory(ctx context.Context, d Deps, auditPlay, inv string, ids 
 		r, serr := d.Submitter.Submit(ctx, auditPlay, inv,
 			seedOpts(ctx, d, "schedule", scheduleID, "system:scheduler",
 				map[string]string{"env": "prod", "team": "platform"},
-				run.WithTemplate(templateID))...)
+				run.WithTemplate(templateID),
+				run.WithProject(ids.id(ids.Projects, webProject, "")))...)
 		if serr != nil {
 			return fmt.Errorf("seed nightly audit: %w", serr)
 		}

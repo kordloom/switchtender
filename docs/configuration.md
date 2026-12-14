@@ -518,7 +518,9 @@ one, and a token that matches none fails the receipt. Without `--tsa-cert` each 
 
 Take the fingerprint from the authority, never from the receipt, which only repeats what its
 producer put there. `audit anchor` and the demo ask freetsa.org unless told otherwise, and `serve`
-anchors against the authority `--anchor-tsa-url` names. freetsa.org publishes its signing
+anchors against the authority `--anchor-tsa-url` names. When freetsa.org does not answer, the demo
+falls back to timestamp.digicert.com and then timestamp.sectigo.com, and the verifier names the
+signing certificate of whichever one issued the token. freetsa.org publishes its signing
 certificate and the root that issued it:
 
     curl -sO https://freetsa.org/files/tsa.crt
@@ -705,7 +707,7 @@ instance is safe to expose. It needs ansible on the PATH to run the sample playb
 | `--db` | temporary file | Database to seed and serve. Empty uses a fresh temporary SQLite file, removed when the demo stops. |
 | `--seed-only` | off | Seed the database and exit without serving. |
 | `--no-seed` | off | Serve the database as it already stands instead of seeding it. |
-| `--anchor-tsa` | a public authority | RFC 3161 authority that anchors the seeded chain, so the demo shows a real anchor. Empty anchors nothing. |
+| `--anchor-tsa` | freetsa.org, then DigiCert and Sectigo | RFC 3161 authority that anchors the seeded chain, so the demo shows a real anchor. Left unset, timestamp.digicert.com and timestamp.sectigo.com are asked in turn when freetsa.org does not answer. A value you set is the only authority asked. Empty anchors nothing. |
 | `--trusted-proxy` | none | As `serve`. |
 | `--client-ip-header` | none | As `serve`. |
 | `--span-cadence` | `0` | As `serve`. |

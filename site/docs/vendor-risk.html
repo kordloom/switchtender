@@ -109,7 +109,7 @@ when you configure them, and each is optional:</p>
 <tr>
 <td>Demo anchoring</td>
 <td>You run <code>switchtender demo</code>. This one is on by default</td>
-<td>freetsa.org, which is sent hashes of the seeded chain's head and none of its entries. <code>--anchor-tsa</code> names another RFC 3161 authority, and <code>--anchor-tsa &quot;&quot;</code> skips it</td>
+<td>freetsa.org, which is sent hashes of the seeded chain's head and none of its entries. When it does not answer, timestamp.digicert.com and then timestamp.sectigo.com are sent the same hashes. <code>--anchor-tsa</code> names one other RFC 3161 authority to ask instead, and <code>--anchor-tsa &quot;&quot;</code> skips it</td>
 </tr>
 <tr>
 <td>Witness countersignatures</td>

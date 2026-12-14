@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -63,8 +65,9 @@ func TestSeedAnchorsDialsTheAuthorityThroughTheGuard(t *testing.T) {
 				t.Fatalf("Append() error = %v", err)
 			}
 			before := hits.Load()
-			seedAnchors(ctx, Deps{Audit: store, AnchorTSA: test.URL, InstallID: "install-demo"},
-				zap.NewNop())
+			seedAnchors(ctx, Deps{
+				Audit: store, AnchorTSAs: []string{test.URL}, InstallID: "install-demo",
+			}, zap.NewNop())
 			reached := hits.Load()-before > 0
 			if diff := cmp.Diff(test.WantReached, reached); diff != "" {
 				t.Errorf("%s: authority reached mismatch (-want +got):\n%s", test.Name, diff)
@@ -77,5 +80,56 @@ func TestSeedAnchorsDialsTheAuthorityThroughTheGuard(t *testing.T) {
 				t.Errorf("%s: saved anchors mismatch (-want +got):\n%s", test.Name, diff)
 			}
 		})
+	}
+}
+
+// TestSeedAnchorsFallsBackThroughEveryAuthority pins that the seeder asks each configured authority
+// again after a refusal and then moves to the next one in order, rather than leaving the demo
+// unanchored because the first free authority answered 500 for a minute.
+func TestSeedAnchorsFallsBackThroughEveryAuthority(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var asked []string
+	authority := func(name string) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			asked = append(asked, name)
+			mu.Unlock()
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	first, second := authority("first"), authority("second")
+
+	ctx := context.Background()
+	store := audit.NewMemStore()
+	anchors, ok := store.(audit.AnchorStore)
+	if !ok {
+		t.Fatal("the memory audit store no longer keeps anchors")
+	}
+	if err := store.Append(ctx, &audit.Entry{
+		Actor: "seed", Method: "POST", Path: "/api/demo", At: time.Now().UTC(),
+	}); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+	seedAnchors(ctx, Deps{
+		Audit: store, AnchorTSAs: []string{first.URL + "/tsr", second.URL + "/tsr"},
+		InstallID: "install-demo",
+	}, zap.NewNop())
+
+	mu.Lock()
+	got := slices.Clone(asked)
+	mu.Unlock()
+	want := []string{"first", "first", "second", "second"}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("authorities asked mismatch (-want +got):\n%s", diff)
+	}
+	saved, err := anchors.Anchors(ctx, 0)
+	if err != nil {
+		t.Fatalf("Anchors() error = %v", err)
+	}
+	if diff := cmp.Diff([]*audit.Anchor{}, saved, cmpopts.EquateEmpty()); diff != "" {
+		t.Errorf("saved anchors mismatch (-want +got):\n%s", diff)
 	}
 }

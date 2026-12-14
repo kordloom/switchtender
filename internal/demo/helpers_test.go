@@ -116,7 +116,7 @@ func TestInfraStepPrefersTerraformAndAlwaysPlans(t *testing.T) {
 			}
 			t.Setenv("PATH", dir)
 
-			step := infraStep("/srv/infra/network")
+			step := infraStep("infra/network")
 			if step.Name != "provision" {
 				t.Errorf("%s: step name = %q, want provision", test.Name, step.Name)
 			}
@@ -129,7 +129,7 @@ func TestInfraStepPrefersTerraformAndAlwaysPlans(t *testing.T) {
 			if step.Command == "" {
 				t.Errorf("%s: the provisioning step carries no command", test.Name)
 			}
-			if test.WantTool == run.ToolTerraform && step.Command != "/srv/infra/network" {
+			if test.WantTool == run.ToolTerraform && step.Command != "infra/network" {
 				t.Errorf("%s: terraform command = %q, want the working directory", test.Name, step.Command)
 			}
 		})

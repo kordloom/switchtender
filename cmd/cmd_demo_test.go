@@ -500,3 +500,47 @@ func TestListenDemoRefusesAnAddressAnotherServerAnswers(t *testing.T) {
 		})
 	}
 }
+
+// TestDemoAnchorAuthorities pins which timestamp authorities the demo asks. The default falls back
+// past freetsa.org so one authority's bad minute does not leave the public demo unanchored, while
+// an authority the caller names is the only one asked and an empty one turns anchoring off.
+func TestDemoAnchorAuthorities(t *testing.T) {
+	tests := []struct {
+		// Name labels the case in failure output.
+		Name string
+		// Value is the --anchor-tsa value.
+		Value string
+		// Set is whether the caller passed --anchor-tsa on the command line.
+		Set bool
+		// WantResult is the authorities asked, in order.
+		WantResult []string
+	}{{ // Test 0: The default asks freetsa.org and then the fallbacks.
+		Name: "default", Value: defaultTSA,
+		WantResult: []string{defaultTSA, "http://timestamp.digicert.com",
+			"http://timestamp.sectigo.com"},
+	}, { // Test 1: The default named explicitly is the only one asked.
+		Name: "explicit default", Value: defaultTSA, Set: true, WantResult: []string{defaultTSA},
+	}, { // Test 2: Another authority is the only one asked.
+		Name: "explicit other", Value: "https://tsa.example/tsr", Set: true,
+		WantResult: []string{"https://tsa.example/tsr"},
+	}, { // Test 3: Empty turns anchoring off.
+		Name: "empty", Value: "", Set: true, WantResult: nil,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d %s", testNum, test.Name), func(t *testing.T) {
+			// Not parallel: the demo command reads package-level flag variables.
+			setString(t, &demoAnchorTSA, test.Value)
+			c := testCommand()
+			var shadow string
+			c.Flags().StringVar(&shadow, "anchor-tsa", defaultTSA, "")
+			if test.Set {
+				if err := c.Flags().Set("anchor-tsa", test.Value); err != nil {
+					t.Fatalf("Set() error = %v", err)
+				}
+			}
+			if diff := cmp.Diff(test.WantResult, demoAnchorAuthorities(c)); diff != "" {
+				t.Errorf("%s: authorities mismatch (-want +got):\n%s", test.Name, diff)
+			}
+		})
+	}
+}

@@ -1342,7 +1342,9 @@ one, and a token that matches none fails the receipt. Without <code>--tsa-cert</
 <code>--tsa-cert</code> is refused.</p>
 <p>Take the fingerprint from the authority, never from the receipt, which only repeats what its
 producer put there. <code>audit anchor</code> and the demo ask freetsa.org unless told otherwise, and <code>serve</code>
-anchors against the authority <code>--anchor-tsa-url</code> names. freetsa.org publishes its signing
+anchors against the authority <code>--anchor-tsa-url</code> names. When freetsa.org does not answer, the demo
+falls back to timestamp.digicert.com and then timestamp.sectigo.com, and the verifier names the
+signing certificate of whichever one issued the token. freetsa.org publishes its signing
 certificate and the root that issued it:</p>
 <pre><code>curl -sO https://freetsa.org/files/tsa.crt
 openssl x509 -in tsa.crt -noout -fingerprint -sha256
@@ -1670,8 +1672,8 @@ instance is safe to expose. It needs ansible on the PATH to run the sample playb
 </tr>
 <tr>
 <td><code>--anchor-tsa</code></td>
-<td>a public authority</td>
-<td>RFC 3161 authority that anchors the seeded chain, so the demo shows a real anchor. Empty anchors nothing.</td>
+<td>freetsa.org, then DigiCert and Sectigo</td>
+<td>RFC 3161 authority that anchors the seeded chain, so the demo shows a real anchor. Left unset, timestamp.digicert.com and timestamp.sectigo.com are asked in turn when freetsa.org does not answer. A value you set is the only authority asked. Empty anchors nothing.</td>
 </tr>
 <tr>
 <td><code>--trusted-proxy</code></td>
