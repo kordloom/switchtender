@@ -81,6 +81,7 @@ var stepFields = map[string]stepFieldRule{
 	"InventorySnapshot": carries,
 	"InventorySealed":   carries,
 	"PinnedCommit":      carries,
+	"PinnedByGate":      carries,
 	"GitRef":            carries,
 	"TemplateID":        carries,
 	"SealedNames":       carries,

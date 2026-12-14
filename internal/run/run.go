@@ -314,11 +314,16 @@ type Run struct {
 	PolicySet *PolicySet `json:"policy_set,omitempty"`
 	// PinnedCommit is the commit this run is only allowed to execute. It is set when a run stands in
 	// for work already judged at a known revision: the apply a plan gate proposes, whose plan the
-	// approver read, and any git-backed run held for approval, pinned when it is held. Releasing
-	// different code would be a substitution nothing in the record shows. The executor compares it
-	// against what the project sync produced and refuses a mismatch. Empty on a run never held, which
-	// runs whatever the branch holds.
+	// approver read, any git-backed run held for approval, pinned when it is held, and any run a
+	// rule graded by reading its playbook or configuration, pinned to the commit the gate read.
+	// Releasing different code would be a substitution nothing in the record shows. The executor
+	// compares it against what the project sync produced and refuses a mismatch. Empty on a run no
+	// approval and no such rule judged, which runs whatever the branch holds.
 	PinnedCommit string `json:"pinned_commit,omitempty"`
+	// PinnedByGate reports that PinnedCommit was set only by the gate grading this run, and that no
+	// approval, plan, or review binds it. A rerun or relaunch drops such a pin, so it is graded and
+	// pinned again at the commit the branch holds then. A pin an approval binds is carried.
+	PinnedByGate bool `json:"pinned_by_gate,omitempty"`
 	// GitRef is the git reference the project sync fetches this run's commit from instead of the
 	// project's branch, such as refs/pull/12/head for a GitHub pull request or
 	// refs/merge-requests/12/head for a GitLab merge request. It is how a review plan runs the
@@ -971,8 +976,25 @@ func WithPolicySet(digest string, count int, rules []string) SubmitOption {
 const LabelPullRequest = "pull_request"
 
 // WithPinnedCommit binds the run to one commit, refusing to execute any other. See Run.PinnedCommit.
+// The pin is not the gate's, so a rerun carries it.
 func WithPinnedCommit(sha string) SubmitOption {
-	return func(r *Run) { r.PinnedCommit = sha }
+	return func(r *Run) { r.PinnedCommit, r.PinnedByGate = sha, false }
+}
+
+// withGatePin binds the run to the commit the gate graded its source on. See Run.PinnedByGate.
+func withGatePin(sha string) SubmitOption {
+	return func(r *Run) { r.PinnedCommit, r.PinnedByGate = sha, true }
+}
+
+// WithoutGatePin drops a pin only the gate set, so a rerun or relaunch is graded and pinned again
+// at the commit the branch holds when it is submitted. A pin an approval, a plan, or a review binds
+// is kept. It goes after the run's execution options, which carry the source run's pin.
+func WithoutGatePin() SubmitOption {
+	return func(r *Run) {
+		if r.PinnedByGate {
+			r.PinnedCommit, r.PinnedByGate = "", false
+		}
+	}
 }
 
 // WithGitRef has the project sync fetch the run's commit from ref rather than the project's branch.
@@ -1173,8 +1195,13 @@ func (r *Run) ExecutionOptions() []SubmitOption {
 	if r.PinnedCommit != "" {
 		// The pin decides what a run is allowed to execute, so a shard or retry of a pinned run
 		// carries it: without this the parent was pinned to the judged commit while its children
-		// executed whatever the branch had become.
-		opts = append(opts, WithPinnedCommit(r.PinnedCommit))
+		// executed whatever the branch had become. Where the pin came from travels with it, so a
+		// rerun can tell a pin only the gate set from one an approval binds.
+		if r.PinnedByGate {
+			opts = append(opts, withGatePin(r.PinnedCommit))
+		} else {
+			opts = append(opts, WithPinnedCommit(r.PinnedCommit))
+		}
 	}
 	if r.GitRef != "" {
 		// The ref travels with the pin it serves. A rerun of a review plan carrying only the pin

@@ -863,7 +863,9 @@ func (d *Dispatcher) RelaunchFailedHosts(ctx context.Context, runID string, opts
 	if len(failed) == 0 {
 		return nil, ErrNoFailedHosts
 	}
-	launch := append(src.ExecutionOptions(),
+	// A pin only the gate set is dropped, so the relaunch is graded and pinned again at the commit
+	// the branch holds now. A pin an approval binds is carried.
+	launch := append(src.ExecutionOptions(), run.WithoutGatePin(),
 		// The same work, so the same labels: a relaunch of the hosts a run left failed belongs to
 		// the change that run belonged to. ExecutionOptions carries how a run executes and not what
 		// it is, so without this the fix drops out of the change it is fixing.

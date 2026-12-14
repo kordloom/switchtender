@@ -435,6 +435,10 @@ func TestCheckPinnedCommitRefusesOnlyARealMismatch(t *testing.T) {
 		Pinned string
 		// Synced is the commit the project sync produced.
 		Synced string
+		// ByGate is whether only the gate set the pin.
+		ByGate bool
+		// WantSays is text the refusal must hold, saying who judged the pinned commit.
+		WantSays string
 		// Want is the error the check must return.
 		Want error
 	}{{ // Test 0: An ordinary unpinned run passes, which is nearly every run.
@@ -444,15 +448,20 @@ func TestCheckPinnedCommitRefusesOnlyARealMismatch(t *testing.T) {
 	}, { // Test 2: A pin matching the synced commit is the ordinary approved case.
 		Name: "matching", Pinned: "abc123", Synced: "abc123",
 	}, { // Test 3: A branch that moved between the approval and the claim is refused.
-		Name: "the branch moved", Pinned: "abc123", Synced: "def456", Want: ErrCommitMoved,
+		Name: "the branch moved", Pinned: "abc123", Synced: "def456",
+		WantSays: "approved against commit", Want: ErrCommitMoved,
 	}, { // Test 4: Neither recorded is not a mismatch.
 		Name: "neither recorded",
+	}, { // Test 5: A branch that moved after the gate graded a run nobody approved is refused, and
+		// the refusal says the rules graded it rather than that someone approved it.
+		Name: "the branch moved after grading", Pinned: "abc123", Synced: "def456", ByGate: true,
+		WantSays: "the rules graded this run at commit", Want: ErrCommitMoved,
 	}}
 
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			r := &run.Run{PinnedCommit: test.Pinned}
+			r := &run.Run{PinnedCommit: test.Pinned, PinnedByGate: test.ByGate}
 			err := stampCommit(r, test.Synced)
 			if !errors.Is(err, test.Want) {
 				t.Fatalf("stampCommit() error = %v, want %v", err, test.Want)
@@ -468,6 +477,9 @@ func TestCheckPinnedCommitRefusesOnlyARealMismatch(t *testing.T) {
 				!strings.Contains(err.Error(), test.Synced) {
 				t.Errorf("error = %q, want it to name both commits so the operator can see what "+
 					"changed", err)
+			}
+			if !strings.Contains(err.Error(), test.WantSays) {
+				t.Errorf("error = %q, want it to say %q", err, test.WantSays)
 			}
 		})
 	}

@@ -708,15 +708,19 @@ func testGitRefRoundTrip(t *testing.T, store run.Store) {
 		WantRef string
 		ID      string
 		Pin     string
+		ByGate  bool
 	}{{ // Test 0: A review plan keeps its ref and pin.
 		ID: "run_ref_pr", WantRef: "refs/pull/12/head", Pin: "0123456789abcdef0123456789abcdef01234567",
 	}, { // Test 1: An ordinary run carries no ref.
 		ID: "run_ref_none",
+	}, { // Test 2: A pin only the gate set says so, which is what a rerun reads to drop it.
+		ID: "run_ref_gate", Pin: "89abcdef0123456789abcdef0123456789abcdef", ByGate: true,
 	}}
 	for _, test := range tests {
 		if err := store.Save(ctx, &run.Run{
 			ID: test.ID, Tool: run.ToolTerraform, Command: "infra", Status: run.StatusPending,
 			DryRun: true, CreatedAt: time.Now(), GitRef: test.WantRef, PinnedCommit: test.Pin,
+			PinnedByGate: test.ByGate,
 		}); err != nil {
 			t.Fatalf("Save(%s) error = %v", test.ID, err)
 		}
@@ -729,6 +733,9 @@ func testGitRefRoundTrip(t *testing.T, store run.Store) {
 		}
 		if diff := cmp.Diff(test.Pin, got.PinnedCommit); diff != "" {
 			t.Errorf("%s PinnedCommit mismatch (-want +got):\n%s", test.ID, diff)
+		}
+		if got.PinnedByGate != test.ByGate {
+			t.Errorf("%s PinnedByGate = %v, want %v", test.ID, got.PinnedByGate, test.ByGate)
 		}
 	}
 }

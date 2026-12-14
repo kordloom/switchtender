@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS runs (
 	diff_mode     INTEGER NOT NULL DEFAULT 0,
 	distinct_approver INTEGER NOT NULL DEFAULT 0,
 	pinned_commit TEXT NOT NULL DEFAULT '',
+	-- Set when only the gate pinned the run, so a rerun drops the pin and is graded again.
+	pinned_by_gate INTEGER NOT NULL DEFAULT 0,
 	policy_set TEXT NOT NULL DEFAULT '',
 	actor_user_id TEXT NOT NULL DEFAULT '',
 	plan_destroys INTEGER,
@@ -204,6 +206,7 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS claim_secret TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS use_fact_cache INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS paths_by_admin INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS pinned_by_gate INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS fact_cache_timeout INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_idempotency_key ON runs(idempotency_key) WHERE idempotency_key <> '';
 -- At most one unfinished provisioning callback run per template and host, the guard against two

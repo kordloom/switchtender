@@ -32,15 +32,17 @@ var (
 	readmeOnly = map[string]string{"README.md": "infra\n"}
 )
 
-// pushingProjects is a project store that lands a push on the project's repository the first time
-// the project is read once its checkout exists. On a submission that is the read just ahead of a
-// held run's pin, after the gate's own fetch has brought the checkout in, so the gate and the pin
-// fetch two different commits.
-type pushingProjects struct {
-	// Store is the store the projects are read from.
-	project.Store
+// pushingRules is a policy store that lands a push on the project's repository the first time the
+// rules are listed once the project's checkout exists. On a submission that is the list ahead of
+// the hold decision, after the gate's own fetch has brought the checkout in, so the push lands
+// between the commit the gate graded and everything that follows it.
+type pushingRules struct {
+	// Store is the store the rules are read from.
+	policy.Store
 	// Syncer holds the checkout whose existence arms the push.
 	Syncer *project.Syncer
+	// ProjectID names the project whose checkout arms the push.
+	ProjectID string
 	// Push lands the push.
 	Push func()
 	// mu guards pushed.
@@ -49,16 +51,16 @@ type pushingProjects struct {
 	pushed bool
 }
 
-// Get lands the push when the checkout of id exists and it has not landed yet, then reads the
-// project.
-func (s *pushingProjects) Get(ctx context.Context, id string) (*project.Project, error) {
+// List lands the push when the project's checkout exists and it has not landed yet, then lists
+// the rules.
+func (s *pushingRules) List(ctx context.Context) ([]*policy.Policy, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.pushed && s.Syncer.ReadCommit(id, "", func(fs.FS, string) error { return nil }) == nil {
+	if !s.pushed && s.Syncer.ReadCommit(s.ProjectID, "", func(fs.FS, string) error { return nil }) == nil {
 		s.pushed = true
 		s.Push()
 	}
-	return s.Store.Get(ctx, id)
+	return s.Store.List(ctx)
 }
 
 // regradeFixture is a dispatcher over one git project for the regrade tests.
@@ -75,7 +77,7 @@ type regradeFixture struct {
 
 // newRegradeFixture builds a project over a repository holding files and a dispatcher deciding by
 // rules, with no policy store when rules is nil. When push is not nil, it is committed to the
-// repository between the gate's fetch and the pin's.
+// repository after the gate's fetch and before the hold is decided, which needs rules.
 func newRegradeFixture(t *testing.T, files map[string]string, rules policy.Store,
 	push map[string]string) regradeFixture {
 	t.Helper()
@@ -91,7 +93,7 @@ func newRegradeFixture(t *testing.T, files map[string]string, rules policy.Store
 		t.Fatalf("Save(project) error = %v", err)
 	}
 	if push != nil {
-		projects = &pushingProjects{Store: projects, Syncer: syncer,
+		rules = &pushingRules{Store: rules, Syncer: syncer, ProjectID: p.ID,
 			Push: func() { commitTree(t, repo, push) }}
 	}
 	opts := []Option{WithProjects(projects, syncer), WithNoJanitor()}
@@ -213,67 +215,68 @@ func TestAHeldRunsScanReadsThePinnedCommit(t *testing.T) {
 	}
 }
 
-// TestAHeldRunIsRefusedWhenThePinMovesTheDecision covers a push that lands between the gate's
-// fetch and the pin's. The gate decided on one commit and the approval would bind another, so when
-// the rules decide differently at the pinned commit the run is refused rather than held on a
-// decision about code it will not execute.
-func TestAHeldRunIsRefusedWhenThePinMovesTheDecision(t *testing.T) {
+// TestAPushAfterTheGateFetchDoesNotMoveAHeldRun covers a push that lands after the gate's fetch
+// and before the hold is decided. The pin used to fetch the branch again, so the gate decided on
+// one commit and the approval bound another. The gate now pins every run it grades by content to
+// the commit it fetched, so the held run is pinned to, and graded at, the commit the gate read,
+// however the branch moved since.
+func TestAPushAfterTheGateFetchDoesNotMoveAHeldRun(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		Rules        func(t *testing.T) policy.Store
 		Submit       submitter
 		Files        map[string]string
 		Push         map[string]string
-		DryRun       bool
 		WantHeldBy   string
 		WantDistinct bool
-		Want         error
-	}{{ // Test 0: Held at the gate's commit for forcing real work, which the pinned commit reverts.
+	}{{ // Test 0: Held at the gate's commit for forcing real work, which the push reverts.
 		Rules: excludeDryRuns, Submit: submitSingle, Files: merged(restartProject, forcedRole),
-		Push: restartRole, DryRun: true, Want: ErrCommitUnpinned,
-	}, { // Test 1: The pinned commit forces real work under check mode, which needs a second person.
+		Push: restartRole, WantHeldBy: "prod ansible",
+	}, { // Test 1: The push forces real work under check mode, which the gate's commit does not.
 		Rules: distinctRules, Submit: submitSingle, Files: restartProject, Push: forcedRole,
-		DryRun: true, Want: ErrCommitUnpinned,
+		WantHeldBy: "hold everything",
 	}, { // Test 2: The same, for a workflow whose step runs the playbook.
 		Rules: distinctRules, Submit: submitWorkflow, Files: restartProject, Push: forcedRole,
-		DryRun: true, Want: ErrCommitUnpinned,
+		WantHeldBy: "hold everything",
 	}, { // Test 3: Nothing moves, and the run is held.
-		Rules: distinctRules, Submit: submitSingle, Files: restartProject, DryRun: true,
-		WantHeldBy: "hold everything", Want: nil,
+		Rules: distinctRules, Submit: submitSingle, Files: restartProject,
+		WantHeldBy: "hold everything",
 	}, { // Test 4: Nothing moves, and the workflow is held.
-		Rules: distinctRules, Submit: submitWorkflow, Files: restartProject, DryRun: true,
-		WantHeldBy: "hold everything", Want: nil,
-	}, { // Test 5: A push no rule reads, and the run is held at the pushed commit.
+		Rules: distinctRules, Submit: submitWorkflow, Files: restartProject,
+		WantHeldBy: "hold everything",
+	}, { // Test 5: A push no rule reads, and the run is held at the gate's commit.
 		Rules: distinctRules, Submit: submitSingle, Files: restartProject, Push: readmeOnly,
-		DryRun: true, WantHeldBy: "hold everything", Want: nil,
+		WantHeldBy: "hold everything",
 	}, { // Test 6: Nothing moves on forced work, and the second person is still asked for.
 		Rules: distinctRules, Submit: submitWorkflow, Files: merged(restartProject, forcedRole),
-		DryRun: true, WantHeldBy: "hold everything", WantDistinct: true, Want: nil,
-	}, { // Test 7: A workflow held at the gate's commit for forced work the pinned commit reverts.
+		WantHeldBy: "hold everything", WantDistinct: true,
+	}, { // Test 7: A workflow held at the gate's commit for forced work the push reverts.
 		Rules: excludeDryRuns, Submit: submitWorkflow, Files: merged(restartProject, forcedRole),
-		Push: restartRole, DryRun: true, Want: ErrCommitUnpinned,
+		Push: restartRole, WantHeldBy: "prod ansible",
 	}, { // Test 8: Nothing moves on forced work, and the run is held for it.
 		Rules: excludeDryRuns, Submit: submitSingle, Files: merged(restartProject, forcedRole),
-		DryRun: true, WantHeldBy: "prod ansible", Want: nil,
+		WantHeldBy: "prod ansible",
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
 			f := newRegradeFixture(t, test.Files, test.Rules(t), test.Push)
+			graded := gitHead(t, f.Repo)
 			r, err := test.Submit(context.Background(), f.D, f.Project.ID, run.WithActor("alice"),
-				run.WithDryRun(test.DryRun))
-			if !errors.Is(err, test.Want) {
-				t.Fatalf("submit error = %v, want %v", err, test.Want)
+				run.WithDryRun(true))
+			if err != nil {
+				t.Fatalf("submit error = %v", err)
 			}
-			if test.Want != nil {
-				return
+			if moved := gitHead(t, f.Repo) != graded; moved != (test.Push != nil) {
+				t.Fatalf("branch moved = %v, want %v: the push did not land where the test needs it",
+					moved, test.Push != nil)
 			}
 			if r.Status != run.StatusPendingApproval {
 				t.Fatalf("status = %q, want held", r.Status)
 			}
-			head := gitHead(t, f.Repo)
-			if r.PinnedCommit != head {
-				t.Errorf("PinnedCommit = %q, want the branch head %q", r.PinnedCommit, head)
+			if r.PinnedCommit != graded {
+				t.Errorf("PinnedCommit = %q, want the commit the gate graded %q", r.PinnedCommit,
+					graded)
 			}
 			if r.RequireDistinctApprover != test.WantDistinct {
 				t.Errorf("RequireDistinctApprover = %v, want %v", r.RequireDistinctApprover,

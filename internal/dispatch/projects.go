@@ -124,6 +124,11 @@ func (d *Dispatcher) bindHeldRun(r *run.Run, gate gateVerdict) error {
 	if err := refuseHeldPath(r); err != nil {
 		return err
 	}
+	// A pin the gate set on a run an approval stands in front of is the commit the approval binds
+	// from here on, so a rerun carries it like any approval's pin.
+	if awaitsApproval(r) {
+		r.PinnedByGate = false
+	}
 	if err := d.pinHeldRunCommit(r); err != nil {
 		return err
 	}
@@ -136,9 +141,10 @@ func (d *Dispatcher) bindHeldRun(r *run.Run, gate gateVerdict) error {
 // what the regrade wrote, so the evidence an approver reads describes the commit the approval
 // binds.
 //
-// The gate reads the project's checkout and the pin fetches it again, so the two can see different
-// commits: a push can land between the fetches, the gate's fetch can fail, or the project may never
-// have been synced. Every one of those ends here in a read by hash of the pinned commit. A regrade
+// A run the gate graded by content is pinned to the commit the gate fetched, so for it the regrade
+// reads the same commit. A run the gate did not pin is pinned by a fetch of its own, so the two can
+// see different commits: a push can land in between, or the project may never have been synced.
+// Every one of those ends here in a read by hash of the pinned commit. A regrade
 // that decides differently means the run was held, or not, on a commit it will not execute, so it
 // is refused and the submitter tries again, which grades and pins one commit.
 //
@@ -351,12 +357,18 @@ func (d *Dispatcher) projectKey(ctx context.Context, p *project.Project) (string
 // where this fetch failed and run a commit no rule graded. A gate that cannot be evaluated has not
 // passed. A run tied to a ref is not refused here: it is read by hash, and a commit the fetch did
 // not bring in reads as unread, which the rules treat as the worst case.
+//
+// Each unit graded on a fetched branch is pinned to the commit the fetch returned, so the grade and
+// the execution are of one commit. Unpinned, a run nobody held was graded on one commit and claimed
+// later by a sync of the branch, which could hold a push that landed in between and run code no
+// rule read. Pinned, the scan reads that commit by hash and the claim refuses any other. A unit no
+// rule grades by content is left unpinned and runs whatever the branch holds when it is claimed.
 func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run) error {
 	if d.projects == nil || d.syncer == nil {
 		return nil
 	}
 	ctx := context.Background()
-	fetched := map[string]bool{}
+	fetched := map[string]string{}
 	for _, r := range units {
 		if r == nil || r.ProjectID == "" || r.CommitSHA != "" || !scannable(r) ||
 			!readsPlaybook(policies, r) {
@@ -366,33 +378,39 @@ func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run
 			d.fetchRefForGate(ctx, r)
 			continue
 		}
-		if fetched[r.ProjectID] || r.PinnedCommit != "" {
+		if r.PinnedCommit != "" {
 			continue
 		}
-		fetched[r.ProjectID] = true
-		if err := d.fetchForGate(ctx, r.ProjectID); err != nil {
-			d.log.Warn("dispatch: fetch project for the gate: "+err.Error(),
-				zap.String("project", r.ProjectID))
-			return fmt.Errorf("%w: try again: project %s could not be fetched to read what the run "+
-				"executes: %w", ErrCommitUnpinned, r.ProjectID, err)
+		sha, ok := fetched[r.ProjectID]
+		if !ok {
+			var err error
+			sha, err = d.fetchForGate(ctx, r.ProjectID)
+			if err != nil {
+				d.log.Warn("dispatch: fetch project for the gate: "+err.Error(),
+					zap.String("project", r.ProjectID))
+				return fmt.Errorf("%w: try again: project %s could not be fetched to read what the "+
+					"run executes: %w", ErrCommitUnpinned, r.ProjectID, err)
+			}
+			fetched[r.ProjectID] = sha
 		}
+		r.PinnedCommit, r.PinnedByGate = sha, true
 	}
 	return nil
 }
 
-// fetchForGate fetches the branch of the project with id into its checkout.
-func (d *Dispatcher) fetchForGate(ctx context.Context, id string) error {
+// fetchForGate fetches the branch of the project with id into its checkout and returns the commit
+// the checkout now sits on.
+func (d *Dispatcher) fetchForGate(ctx context.Context, id string) (string, error) {
 	p, err := d.projects.Get(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
 	sshKey, release, err := d.projectKey(ctx, p)
 	defer release()
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = d.syncer.Fetch(p, sshKey)
-	return err
+	return d.syncer.Fetch(p, sshKey)
 }
 
 // fetchRefForGate fetches the ref r names into its project's checkout, so the commit r is pinned
@@ -457,6 +475,11 @@ func stampCommit(r *run.Run, sha string) error {
 func checkPinnedCommit(r *run.Run) error {
 	if r.PinnedCommit == "" || r.CommitSHA == "" || r.PinnedCommit == r.CommitSHA {
 		return nil
+	}
+	if r.PinnedByGate {
+		return fmt.Errorf("%w: the rules graded this run at commit %s and the project now holds %s, "+
+			"so it would run code no rule read: submit it again to grade the current commit",
+			ErrCommitMoved, r.PinnedCommit, r.CommitSHA)
 	}
 	return fmt.Errorf("%w: this run was approved against commit %s and the project now holds %s, so "+
 		"it would apply code that was never judged: run the plan again against the current commit",

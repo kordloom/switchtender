@@ -348,6 +348,7 @@ func (d *Dispatcher) pipelineDenied(ctx context.Context, parent *run.Run, steps 
 	if err := d.refreshForGate(policies, append([]*run.Run{parent}, units...)...); err != nil {
 		return err
 	}
+	pinWorkflow(parent, units)
 	gp := d.graded(parent)
 	if p := policy.Denying(policies, gp); p != nil {
 		d.recordRefusal(ctx, parent, policies, p)
@@ -363,6 +364,29 @@ func (d *Dispatcher) pipelineDenied(ctx context.Context, parent *run.Run, steps 
 		}
 	}
 	return nil
+}
+
+// pinWorkflow carries a commit the gate pinned on the workflow or any of its steps to the workflow
+// and to every step. Steps are built from the workflow when they run and take its pin, and all of
+// them draw from the workflow's project, so a pin left on a graded step alone would be dropped and
+// the step would run whatever the branch holds when it is claimed.
+func pinWorkflow(parent *run.Run, units []*run.Run) {
+	if parent.PinnedCommit == "" {
+		for _, u := range units {
+			if u.PinnedCommit != "" {
+				parent.PinnedCommit, parent.PinnedByGate = u.PinnedCommit, u.PinnedByGate
+				break
+			}
+		}
+	}
+	if parent.PinnedCommit == "" {
+		return
+	}
+	for _, u := range units {
+		if u.PinnedCommit == "" {
+			u.PinnedCommit, u.PinnedByGate = parent.PinnedCommit, parent.PinnedByGate
+		}
+	}
 }
 
 // refuseAgentWorkflowApply refuses an agent's workflow that carries a Terraform or OpenTofu apply
