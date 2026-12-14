@@ -130,6 +130,11 @@ type Store interface {
 	SpanBeats(ctx context.Context, limit int) ([]*Entry, error)
 	// List returns up to limit entries, newest first.
 	List(ctx context.Context, limit int) ([]*Entry, error)
+	// ListWithoutBeats is List leaving out span beats, the entries IsSpanMarker accepts, so a
+	// reader of the trail sees the changes rather than a page of heartbeats. The filter runs
+	// store-side, so the limit counts only what is returned. A near-miss that wears the span actor
+	// and method without a round-tripping path is an ordinary entry and is kept.
+	ListWithoutBeats(ctx context.Context, limit int) ([]*Entry, error)
 	// Entry returns the entry with this id, read by primary key, or ErrEntryNotFound when the chain
 	// holds none. It is how an executor starts a check from a chain entry it was told to expect,
 	// rather than from whatever rows it finds.

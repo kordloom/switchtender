@@ -233,13 +233,16 @@ func TestMaterializeIsDeterministicAndSelfCleaning(t *testing.T) {
 
 	// The assets a seed actually runs must all be there.
 	for _, want := range []string{
-		"site.yml", "inv.ini", "facts.yml", "drift.yml",
-		"terraform/main.tf",
-		"repos/web-platform/site.yml", "repos/database-ops/infra/network/main.tf",
+		"inv.ini", "terraform/main.tf",
+		"repos/web-platform/site.yml", "repos/web-platform/audit.yml",
+		"repos/web-platform/facts.yml", "repos/web-platform/drift.yml",
+		"repos/web-platform/inv.ini", "repos/database-ops/migrate.yml",
+		"repos/database-ops/inv.ini", "repos/database-ops/infra/network/main.tf",
+		"repos/database-ops/infra/legacy-network/main.tf",
 		// The drift check compares these two trees, so a materialization missing either reports
 		// every host as drifted or fails outright.
-		"config/desired/app.conf", "config/previous/app.conf",
-		"state/web01/app.conf", "state/edge01/packages.pin",
+		"repos/web-platform/config/desired/app.conf", "repos/web-platform/config/previous/app.conf",
+		"repos/web-platform/state/web01/app.conf", "repos/web-platform/state/edge01/packages.pin",
 	} {
 		if _, ok := before[want]; !ok {
 			t.Errorf("materialize() did not write %s", want)
@@ -900,7 +903,7 @@ func TestSeedMultiToolSkipsMissingToolsAndWarnsOnce(t *testing.T) {
 	deps.Submitter = &terminalSubmitter{runs: stores.Runs, audits: stores.Audit}
 
 	core, logs := observer.New(zapcore.WarnLevel)
-	if err := seedMultiTool(ctx, deps, "/srv/infra", "site.yml", "inv.ini", seededIDs{}, zap.New(core)); err != nil {
+	if err := seedMultiTool(ctx, deps, seededIDs{}, zap.New(core)); err != nil {
 		t.Fatalf("seedMultiTool() error = %v", err)
 	}
 
@@ -941,12 +944,70 @@ func TestSeedMultiToolReportsASubmitFailure(t *testing.T) {
 	deps := stores.deps()
 	deps.Submitter = &refusingSubmitter{}
 
-	err := seedMultiTool(ctx, deps, "/srv/infra", "site.yml", "inv.ini", seededIDs{}, zap.NewNop())
+	err := seedMultiTool(ctx, deps, seededIDs{}, zap.NewNop())
 	if err == nil {
 		t.Fatal("seedMultiTool() with a refusing submitter = nil error, want the failure returned")
 	}
 	if !strings.Contains(err.Error(), "seed bash run") {
 		t.Errorf("seedMultiTool() error = %v, want the bash run named", err)
+	}
+}
+
+// TestSeedMultiToolDrawsTerraformFromTheProject pins that the seeded Terraform plan and the mixed
+// pipeline run from the database project and name their root project-relative. The plan check keys
+// the Fleet and Drift rows on a Terraform run's command, and these named the materialized temporary
+// directory instead, so the public demo's Fleet page listed a host called
+// /tmp/switchtender-demo-assets-NNN/repos/database-ops/infra/network.
+func TestSeedMultiToolDrawsTerraformFromTheProject(t *testing.T) {
+	// Not parallel: it replaces PATH for the process so terraform resolves to a stand-in.
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "terraform"), []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatalf("write terraform stand-in: %v", err)
+	}
+	t.Setenv("PATH", bin)
+	ctx := context.Background()
+	stores := newSeedStores()
+	deps := stores.deps()
+	deps.Submitter = &terminalSubmitter{runs: stores.Runs, audits: stores.Audit}
+	ids := seededIDs{Projects: map[string]string{dbProject: "prj_db"}}
+
+	if err := seedMultiTool(ctx, deps, ids, zap.NewNop()); err != nil {
+		t.Fatalf("seedMultiTool() error = %v", err)
+	}
+	runs, err := stores.Runs.List(ctx)
+	if err != nil {
+		t.Fatalf("Runs.List() error = %v", err)
+	}
+	var plans, pipelines int
+	for _, r := range runs {
+		switch {
+		case r.Tool == run.ToolTerraform:
+			plans++
+			if diff := cmp.Diff([]string{"prj_db", projectNetwork},
+				[]string{r.ProjectID, r.Command}); diff != "" {
+				t.Errorf("terraform run project and command mismatch (-want +got):\n%s", diff)
+			}
+		case r.Kind == run.KindPipeline:
+			pipelines++
+			if diff := cmp.Diff([]string{"prj_db", projectInventory},
+				[]string{r.ProjectID, r.Inventory}); diff != "" {
+				t.Errorf("pipeline project and inventory mismatch (-want +got):\n%s", diff)
+			}
+			for _, s := range r.Steps {
+				for _, p := range []string{s.Command, s.Playbook} {
+					if filepath.IsAbs(p) {
+						t.Errorf("pipeline step %q names %q, a path on this server", s.Name, p)
+					}
+				}
+			}
+			if r.Steps[0].Tool != run.ToolTerraform || r.Steps[0].Command != projectNetwork {
+				t.Errorf("pipeline provisions with %s %q, want terraform %q", r.Steps[0].Tool,
+					r.Steps[0].Command, projectNetwork)
+			}
+		}
+	}
+	if plans != 1 || pipelines != 1 {
+		t.Errorf("seeded %d terraform plans and %d pipelines, want one of each", plans, pipelines)
 	}
 }
 
@@ -1193,7 +1254,9 @@ func TestSeedHeldDestroyHoldsTheApplyItsPlanProposed(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	stores := newSeedStores()
-	seedConfig(ctx, stores.deps(), zap.NewNop())
+	deps := stores.deps()
+	deps.Repos = demoRepos(t)
+	ids := seedConfig(ctx, deps, zap.NewNop())
 
 	var applies atomic.Int64
 	runner := roundhouse.RunnerFunc(func(_ context.Context, spec roundhouse.Spec,
@@ -1207,14 +1270,18 @@ func TestSeedHeldDestroyHoldsTheApplyItsPlanProposed(t *testing.T) {
 		applies.Add(1)
 		return roundhouse.Result{ExitCode: 0}, nil
 	})
+	syncer, err := project.NewSyncer(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewSyncer() error = %v", err)
+	}
 	disp := dispatch.New(stores.Runs, runner, zap.NewNop(), dispatch.WithPolicies(stores.Policies),
-		dispatch.WithAudits(stores.Audit), dispatch.WithNoJanitor())
+		dispatch.WithAudits(stores.Audit), dispatch.WithNoJanitor(),
+		dispatch.WithProjects(stores.Projects, syncer))
 	defer disp.Close()
-	deps := stores.deps()
 	deps.Submitter = disp
-	legacyDir := t.TempDir()
+	dbID := ids.id(ids.Projects, dbProject, "")
 
-	seedHeldDestroy(ctx, deps, legacyDir, zap.NewNop())
+	seedHeldDestroy(ctx, deps, dbID, zap.NewNop())
 
 	runs, err := stores.Runs.List(ctx)
 	if err != nil {
@@ -1230,12 +1297,19 @@ func TestSeedHeldDestroyHoldsTheApplyItsPlanProposed(t *testing.T) {
 		}
 	}
 
-	// Test 0: the plan ran to completion in the directory the seed named.
+	// Test 0: the plan ran to completion in the project root the seed named, read from the database
+	// project rather than from a path on this server.
 	if plan == nil {
 		t.Fatalf("no plan run was seeded among %d runs", len(runs))
 	}
-	if plan.Status != run.StatusSucceeded || plan.Command != legacyDir {
-		t.Errorf("plan run = %s in %q, want succeeded in %q", plan.Status, plan.Command, legacyDir)
+	if plan.Status != run.StatusSucceeded || plan.Command != projectLegacyNetwork ||
+		plan.ProjectID != dbID {
+		t.Errorf("plan run = %s in %q of project %q, want succeeded in %q of %q", plan.Status,
+			plan.Command, plan.ProjectID, projectLegacyNetwork, dbID)
+	}
+	if apply != nil && (apply.ProjectID != dbID || apply.Command != projectLegacyNetwork) {
+		t.Errorf("apply = %q of project %q, want %q of %q", apply.Command, apply.ProjectID,
+			projectLegacyNetwork, dbID)
 	}
 
 	// Test 1: the gate proposed the apply and holds it under the seeded rule, naming the count.

@@ -18,7 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// factsPlay is the shape of assets/facts.yml a test needs: the fleet map declaring what each host
+// factsPlay is the shape of assets/repos/web-platform/facts.yml a test needs: the fleet map declaring what each host
 // is, which the play publishes through the same facts channel a gather uses.
 type factsPlay struct {
 	// Vars holds the play's variables.
@@ -61,22 +61,22 @@ func inventoryHosts(t *testing.T) []string {
 	return hosts
 }
 
-// declaredFleet returns the per-host facts assets/facts.yml declares.
+// declaredFleet returns the per-host facts assets/repos/web-platform/facts.yml declares.
 func declaredFleet(t *testing.T) map[string]map[string]string {
 	t.Helper()
-	body, err := assets.ReadFile("assets/facts.yml")
+	body, err := assets.ReadFile("assets/repos/web-platform/facts.yml")
 	if err != nil {
-		t.Fatalf("read assets/facts.yml: %v", err)
+		t.Fatalf("read assets/repos/web-platform/facts.yml: %v", err)
 	}
 	var plays []factsPlay
 	if err := yaml.Unmarshal(body, &plays); err != nil {
-		t.Fatalf("parse assets/facts.yml: %v", err)
+		t.Fatalf("parse assets/repos/web-platform/facts.yml: %v", err)
 	}
 	if len(plays) != 1 {
-		t.Fatalf("assets/facts.yml holds %d plays, want one", len(plays))
+		t.Fatalf("assets/repos/web-platform/facts.yml holds %d plays, want one", len(plays))
 	}
 	if len(plays[0].Vars.Fleet) == 0 {
-		t.Fatal("assets/facts.yml declares no fleet, so every host would report the demo server")
+		t.Fatal("assets/repos/web-platform/facts.yml declares no fleet, so every host would report the demo server")
 	}
 	return plays[0].Vars.Fleet
 }
@@ -245,11 +245,11 @@ func TestWriteFleetStateWritesWhatTheCheckCompares(t *testing.T) {
 	}
 	for _, h := range fleetHosts {
 		for _, name := range fleetConfigFiles {
-			desired, err := assets.ReadFile("assets/config/desired/" + name)
+			desired, err := assets.ReadFile(fleetConfigAssets + "desired/" + name)
 			if err != nil {
 				t.Fatalf("read desired %s: %v", name, err)
 			}
-			onHost, err := os.ReadFile(filepath.Join(dir, "state", h.Name, name))
+			onHost, err := os.ReadFile(filepath.Join(fleetDir(dir), "state", h.Name, name))
 			if err != nil {
 				t.Errorf("%s has no %s to check: %v", h.Name, name, err)
 				continue

@@ -54,6 +54,25 @@ var demoSpanCadence time.Duration
 // chain is anchored at.
 var demoAnchorTSA string
 
+// demoAnchorAuthorities returns the RFC 3161 authorities the demo asks, in order, to anchor its
+// seeded chain. A --anchor-tsa the caller set names the only one asked, and set empty it names
+// none. Left at its default, freetsa.org is asked first and two free commercial authorities follow
+// it, since freetsa.org answering 500 for a stretch left the public demo with no anchor at all.
+//
+// Each of them returns a token carrying its own certificate chain, which is all an offline verifier
+// reads: the signature is checked against the carried certificate, and whether that authority is
+// believed is the relying party's call, made with --tsa-cert. No authority here is trusted by the
+// verifier more than any other.
+func demoAnchorAuthorities(cmd *cobra.Command) []string {
+	switch {
+	case demoAnchorTSA == "":
+		return nil
+	case demoAnchorTSA != defaultTSA || cmd.Flags().Changed("anchor-tsa"):
+		return []string{demoAnchorTSA}
+	}
+	return []string{defaultTSA, "http://timestamp.digicert.com", "http://timestamp.sectigo.com"}
+}
+
 // demoCmd runs a seeded, read-only SwitchTender instance for evaluation. It fills a fresh database
 // with sample projects, templates, inventories, and real runs, then serves it with every mutating
 // request rejected, so it is safe to expose publicly.
@@ -80,7 +99,9 @@ func init() {
 			"carry no approval seal and no adoption record.")
 	demoCmd.Flags().StringVar(&demoAnchorTSA, "anchor-tsa", defaultTSA,
 		"RFC 3161 authority that anchors the seeded chain, so the demo shows a real anchor. "+
-			"Empty seeds without anchoring; an unreachable authority is skipped with a warning.")
+			"Left unset, timestamp.digicert.com and timestamp.sectigo.com are asked when this one "+
+			"fails. Empty seeds without anchoring; an unreachable authority is skipped with a "+
+			"warning.")
 	// The demo is the one build that actually sits behind a reverse proxy on the public internet,
 	// and it had no way to be told so. Every per-client bound then keyed on the proxy's own address,
 	// which is one address: the 32-stream-per-caller cap became a cap of 32 for every visitor at
@@ -402,7 +423,7 @@ func runDemo(cmd *cobra.Command, _ []string) error {
 		Audit:      bundle.Audits(),
 		Schedules:  bundle.Schedules(),
 		Clock:      seedClock,
-		AnchorTSA:  demoAnchorTSA,
+		AnchorTSAs: demoAnchorAuthorities(cmd),
 	}
 	// The demo's chain commits to the install that produced it, the same binding serve makes, and it
 	// has to be in place before seeding so every seeded entry carries it. Without it the demo's
@@ -420,7 +441,7 @@ func runDemo(cmd *cobra.Command, _ []string) error {
 			log.Warn("demo: audit store cannot be bound to this install, so its entries will not " +
 				"commit to who produced them")
 		}
-		if demoAnchorTSA != "" {
+		if len(seedDeps.AnchorTSAs) > 0 {
 			seedDeps.InstallID = id.InstallID
 		}
 	} else {

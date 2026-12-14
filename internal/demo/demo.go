@@ -123,12 +123,14 @@ type Deps struct {
 	Audit audit.Store
 	// Schedules holds the sample cron entries, so that page shows real cadences.
 	Schedules schedule.Store
-	// AnchorTSA is the RFC 3161 authority the seeder asks to fix the seeded chain's head, so the
-	// demo shows a real anchor rather than none. Empty skips anchoring, which is what tests and
-	// hermetic seeds want. Failure to reach the authority is a log line, never an error, so an
-	// offline demo still seeds; it simply stays unanchored the way any offline install would.
-	AnchorTSA string
-	// InstallID names the install whose chain the anchor fixes. Required when AnchorTSA is set,
+	// AnchorTSAs are the RFC 3161 authorities the seeder asks, in order, to fix the seeded chain's
+	// head, so the demo shows a real anchor rather than none. Each is asked again after a short
+	// pause before the next is tried, since a free authority answering 500 for a minute is routine.
+	// Empty skips anchoring, which is what tests and hermetic seeds want. Failure at every authority
+	// is a log line, never an error, so an offline demo still seeds; it simply stays unanchored the
+	// way any offline install would.
+	AnchorTSAs []string
+	// InstallID names the install whose chain the anchor fixes. Required when AnchorTSAs is set,
 	// and it is what makes the tree anchor's root recomputable at all.
 	InstallID string
 	// Repos is the folder holding the demo's git repositories, one per seeded project, each a working
@@ -192,10 +194,24 @@ const (
 	projectPlaybook = "site.yml"
 	// projectRestart is the playbook the agent's restart runs inside webProject.
 	projectRestart = "restart-app.yml"
-	// projectInventory is the estate's inventory inside webProject, the same hosts as assets/inv.ini.
+	// projectInventory is the estate's inventory inside webProject and inside dbProject, the same
+	// hosts as assets/inv.ini.
 	projectInventory = "inv.ini"
-	// projectNetwork is the network root the agent's apply plans inside dbProject.
+	// projectNetwork is the network root inside dbProject that the seeded plans check and the
+	// agent's apply plans.
 	projectNetwork = "infra/network"
+	// projectMigrate is the database migration playbook inside dbProject.
+	projectMigrate = "migrate.yml"
+	// projectAudit is the nightly audit playbook inside webProject.
+	projectAudit = "audit.yml"
+	// projectFacts is the fleet facts playbook inside webProject.
+	projectFacts = "facts.yml"
+	// projectDrift is the configuration drift check inside webProject.
+	projectDrift = "drift.yml"
+	// projectLegacyNetwork is the decommissioned network root inside dbProject, whose state still
+	// holds the subnets its configuration dropped, so a plan there destroys them and the plan gate
+	// has a real destroy to hold.
+	projectLegacyNetwork = "infra/legacy-network"
 )
 
 // SeedClock is the demo's stand-in for the wall clock. Its cursor opens in the past and advances by
@@ -295,24 +311,21 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 	if err != nil {
 		return fmt.Errorf("materialize demo assets: %w", err)
 	}
-	playbook := filepath.Join(dir, "site.yml")
-	inv := filepath.Join(dir, "inv.ini")
-	// The seeded project's own network root rather than the flat scratch directory beside it: the
-	// path lands in the runs list, where "network" reads as a Terraform root somebody would really
-	// have and "terraform" beside a TERRAFORM badge says nothing. Both configurations declare only
-	// variables, locals, and outputs, so either plans offline with no provider download.
-	tfDir := filepath.Join(dir, "repos", "database-ops", "infra", "network")
-	// The decommissioned network beside it, whose state still holds the subnets its configuration
-	// dropped, so a plan there destroys them and the plan gate has a real destroy to hold.
-	legacyDir := filepath.Join(dir, "repos", "database-ops", "infra", "legacy-network")
-
 	// The projects publish the working copies materialize just committed, so a held run drawn from
 	// one syncs and pins a commit this server holds.
 	d.Repos = filepath.Join(dir, "repos")
 	ids := seedConfig(ctx, d, log)
 
+	// Every Ansible run is drawn from a project and names its playbook and inventory inside it, the
+	// way a real install runs them. They used to name files in the materialized temporary directory,
+	// so the public demo's runs list and every run page showed paths such as
+	// /tmp/switchtender-demo-assets-NNN/site.yml, which read as debris rather than as an estate.
+	playbook, inv := projectPlaybook, projectInventory
+	web := run.WithProject(ids.id(ids.Projects, webProject, ""))
+	db := run.WithProject(ids.id(ids.Projects, dbProject, ""))
+
 	// Two weeks of the nightly audit, fired the way its schedule fires it, before the run window.
-	if err := seedNightlyHistory(ctx, d, filepath.Join(dir, "audit.yml"), inv, ids, log); err != nil {
+	if err := seedNightlyHistory(ctx, d, projectAudit, inv, ids, log); err != nil {
 		return err
 	}
 	if d.Clock != nil {
@@ -329,7 +342,7 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 			source, sourceID, actor = "template", ids.id(ids.Templates, "Deploy web", "tpl_deploy_web"), "admin"
 		}
 		opts := seedOpts(ctx, d, source, sourceID, actor,
-			map[string]string{"env": "prod", "team": "platform"}, failVars(failHost)...)
+			map[string]string{"env": "prod", "team": "platform"}, append(failVars(failHost), web)...)
 		r, err := d.Submitter.Submit(ctx, playbook, inv, opts...)
 		if err != nil {
 			return fmt.Errorf("seed run: %w", err)
@@ -348,7 +361,7 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 	split, err := d.Submitter.SubmitSplit(ctx, playbook, inv, 3,
 		seedOpts(ctx, d, "template", ids.id(ids.Templates, "Deploy web", "tpl_deploy_web"), "admin",
 			map[string]string{"env": "prod", "ticket": "OPS-482", "change": "OPS-482-web-rollout"},
-			failVars("db01")...)...)
+			append(failVars("db01"), web)...)...)
 	if err != nil {
 		return fmt.Errorf("seed split: %w", err)
 	}
@@ -365,7 +378,8 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 	}
 	pipe, err := d.Submitter.SubmitPipeline(ctx, "Release 4.2", inv, steps,
 		seedOpts(ctx, d, "api", "", "deploy-bot",
-			map[string]string{"env": "prod", "ticket": "REL-42", "change": "OPS-482-web-rollout"})...)
+			map[string]string{"env": "prod", "ticket": "REL-42", "change": "OPS-482-web-rollout"},
+			web)...)
 	if err != nil {
 		return fmt.Errorf("seed pipeline: %w", err)
 	}
@@ -377,7 +391,7 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 	last, err := d.Submitter.Submit(ctx, playbook, inv,
 		seedOpts(ctx, d, "rerun", "", "admin",
 			map[string]string{"env": "prod", "team": "edge"},
-			append(failVars("edge01"), run.WithRerunOf(replayed))...)...)
+			append(failVars("edge01"), run.WithRerunOf(replayed), web)...)...)
 	if err != nil {
 		return fmt.Errorf("seed run: %w", err)
 	}
@@ -388,17 +402,17 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 	// cannot launch one. Each runs the playbook its own template names, rather than being pointed at
 	// site.yml to make the count work: a template whose history shows a run of something else is
 	// the same lie in a quieter voice.
-	migrate, err := d.Submitter.Submit(ctx, filepath.Join(dir, "migrate.yml"), inv,
+	migrate, err := d.Submitter.Submit(ctx, projectMigrate, inv,
 		seedOpts(ctx, d, "template", ids.id(ids.Templates, "Migrate database", "tpl_migrate"), "admin",
-			map[string]string{"env": "prod", "team": "data"})...)
+			map[string]string{"env": "prod", "team": "data"}, db)...)
 	if err != nil {
 		return fmt.Errorf("seed migrate run: %w", err)
 	}
 	settle(ctx, d, migrate.ID)
 
-	audit, err := d.Submitter.Submit(ctx, filepath.Join(dir, "audit.yml"), inv,
+	audit, err := d.Submitter.Submit(ctx, projectAudit, inv,
 		seedOpts(ctx, d, "template", ids.id(ids.Templates, "Nightly audit", "tpl_nightly"), "deploy-bot",
-			map[string]string{"env": "prod", "team": "platform"})...)
+			map[string]string{"env": "prod", "team": "platform"}, web)...)
 	if err != nil {
 		return fmt.Errorf("seed audit run: %w", err)
 	}
@@ -406,28 +420,26 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 
 	// One fact-gathering play, so every host page shows its distribution, kernel, and the rest
 	// rather than an empty panel.
-	factsPlay := filepath.Join(dir, "facts.yml")
 	// No schedule is seeded for fact gathering, so this records the API as its origin rather than
 	// naming a schedule nothing stored. A run whose origin names a record that does not exist is
 	// how the Templates History button came to be wrong on every row.
-	factsOpts := seedOpts(ctx, d, "api", "", "deploy-bot", map[string]string{"env": "prod"})
-	if factsRun, err := d.Submitter.Submit(ctx, factsPlay, inv, factsOpts...); err == nil {
+	factsOpts := seedOpts(ctx, d, "api", "", "deploy-bot", map[string]string{"env": "prod"}, web)
+	if factsRun, err := d.Submitter.Submit(ctx, projectFacts, inv, factsOpts...); err == nil {
 		settle(ctx, d, factsRun.ID)
 	} else {
 		log.Warn("demo: seed fact gather: " + err.Error())
 	}
 
 	// A dry run of a check playbook surfaces configuration drift per host on the Drift page.
-	driftPlay := filepath.Join(dir, "drift.yml")
 	driftOpts := seedOpts(ctx, d, "schedule", ids.id(ids.Schedules, "Hourly drift check",
-		"sch_drift_check"), "deploy-bot", map[string]string{"env": "prod"}, run.WithDryRun(true))
-	if driftRun, err := d.Submitter.Submit(ctx, driftPlay, inv, driftOpts...); err == nil {
+		"sch_drift_check"), "deploy-bot", map[string]string{"env": "prod"}, run.WithDryRun(true), web)
+	if driftRun, err := d.Submitter.Submit(ctx, projectDrift, inv, driftOpts...); err == nil {
 		settle(ctx, d, driftRun.ID)
 	} else {
 		log.Warn("demo: seed drift check: " + err.Error())
 	}
 
-	if err := seedMultiTool(ctx, d, tfDir, playbook, inv, ids, log); err != nil {
+	if err := seedMultiTool(ctx, d, ids, log); err != nil {
 		return err
 	}
 
@@ -435,7 +447,7 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 	// Like every terraform run here it needs terraform on the host, and seedMultiTool has already
 	// said once, naming terraform, what a visitor will not see when it is missing.
 	if have("terraform") {
-		seedHeldDestroy(ctx, d, legacyDir, log)
+		seedHeldDestroy(ctx, d, ids.id(ids.Projects, dbProject, ""), log)
 	}
 
 	// A person's release waiting at its approval step, and then the agent, last, so what the agent
@@ -466,7 +478,7 @@ func Seed(ctx context.Context, d Deps, log *zap.Logger) error {
 // The tokens are real ones from a real authority. A reference anchor would point a refuter at a
 // location holding nothing, which is worse than no anchor at all.
 func seedAnchors(ctx context.Context, d Deps, log *zap.Logger) {
-	if d.AnchorTSA == "" || d.InstallID == "" {
+	if len(d.AnchorTSAs) == 0 || d.InstallID == "" {
 		return
 	}
 	anchors, ok := d.Audit.(audit.AnchorStore)
@@ -483,31 +495,75 @@ func seedAnchors(ctx context.Context, d Deps, log *zap.Logger) {
 	}
 	newest := chain[len(chain)-1]
 
-	mint := func(shape string, seq int64, link string) {
-		actx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		defer cancel()
-		a, err := audit.NewAnchor(actx, nil, audit.AnchorRFC3161, d.AnchorTSA, shape,
-			d.InstallID, seq, link, time.Now())
-		if err == nil {
-			// Both shapes cover the newest entry, and an anchor a verifier would refuse fails every
-			// bundle the demo serves.
-			err = audit.CheckAnchorTime(a, newest.At)
-		}
-		if err != nil {
-			log.Warn("demo: " + shape + " anchor skipped, seeding continues unanchored: " +
-				err.Error())
-			return
-		}
-		if err := anchors.SaveAnchor(ctx, a); err != nil {
-			log.Warn("demo: " + shape + " anchor could not be saved: " + err.Error())
-			return
-		}
-		log.Info("demo: chain anchored (" + shape + ") at " + d.AnchorTSA)
+	a, tsa := mintSeedAnchor(ctx, d.AnchorTSAs, audit.AnchorShapeLinear, d.InstallID, newest,
+		newest.Seq, newest.Hash, log)
+	if a == nil {
+		log.Warn("demo: no timestamp authority answered, seeding continues unanchored")
+		return
 	}
-	mint(audit.AnchorShapeLinear, newest.Seq, newest.Hash)
-	if size, root, err := audit.TreeHead(chain, d.InstallID); err == nil {
-		mint(audit.AnchorShapeTree, size, root)
+	saveSeedAnchor(ctx, anchors, a, tsa, log)
+	size, root, err := audit.TreeHead(chain, d.InstallID)
+	if err != nil {
+		return
 	}
+	// The authority that just answered goes first, so both shapes usually name the same one.
+	rest := slices.DeleteFunc(slices.Clone(d.AnchorTSAs), func(u string) bool { return u == tsa })
+	order := append([]string{tsa}, rest...)
+	a, tsa = mintSeedAnchor(ctx, order, audit.AnchorShapeTree, d.InstallID, newest, size, root, log)
+	if a == nil {
+		log.Warn("demo: no timestamp authority anchored the tree root")
+		return
+	}
+	saveSeedAnchor(ctx, anchors, a, tsa, log)
+}
+
+// seedAnchorAttempts is how many times the seeder asks one timestamp authority before moving on to
+// the next, and seedAnchorRetryWait is the pause between those asks.
+const (
+	seedAnchorAttempts  = 2
+	seedAnchorRetryWait = time.Second
+)
+
+// mintSeedAnchor asks each authority in tsas in turn for an anchor of shape over link at seq, and
+// returns the first anchor a verifier would accept with the authority that issued it, or nil when
+// none did. Both shapes cover newest, so a token dated before it is refused here rather than failing
+// every bundle the demo serves.
+func mintSeedAnchor(ctx context.Context, tsas []string, shape, installID string, newest *audit.Entry,
+	seq int64, link string, log *zap.Logger) (*audit.Anchor, string) {
+	for _, tsa := range tsas {
+		for attempt := 1; attempt <= seedAnchorAttempts; attempt++ {
+			if attempt > 1 {
+				select {
+				case <-ctx.Done():
+					return nil, ""
+				case <-time.After(seedAnchorRetryWait):
+				}
+			}
+			actx, cancel := context.WithTimeout(ctx, 20*time.Second)
+			a, err := audit.NewAnchor(actx, nil, audit.AnchorRFC3161, tsa, shape, installID, seq, link,
+				time.Now())
+			cancel()
+			if err == nil {
+				err = audit.CheckAnchorTime(a, newest.At)
+			}
+			if err == nil {
+				return a, tsa
+			}
+			log.Warn("demo: "+shape+" anchor not issued", zap.String("tsa", tsa),
+				zap.Int("attempt", attempt), zap.Error(err))
+		}
+	}
+	return nil, ""
+}
+
+// saveSeedAnchor stores an anchor the seeder minted, logging rather than failing when it cannot.
+func saveSeedAnchor(ctx context.Context, anchors audit.AnchorStore, a *audit.Anchor, tsa string,
+	log *zap.Logger) {
+	if err := anchors.SaveAnchor(ctx, a); err != nil {
+		log.Warn("demo: "+a.Shape+" anchor could not be saved", zap.Error(err))
+		return
+	}
+	log.Info("demo: chain anchored", zap.String("shape", a.Shape), zap.String("tsa", tsa))
 }
 
 // seedGovernance seeds the run that shows the policy gate carried all the way through: held by a
@@ -547,11 +603,14 @@ func seedGovernance(ctx context.Context, d Deps, playbook, inv string, ids seede
 // produces one. deploy-bot asks for an apply of the decommissioned legacy network, the terraform
 // rule's destroy limit sends it through the plan gate, the plan destroys three subnets, and the
 // apply the gate proposes waits for a second person. Nothing on it is set by hand, so the rule it
-// cites is a rule that holds it, and the plan an approver would read is in the plan run's log.
-func seedHeldDestroy(ctx context.Context, d Deps, legacyDir string, log *zap.Logger) {
+// cites is a rule that holds it, and the plan an approver would read is in the plan run's log. The
+// root is drawn from the database project, as a real apply's would be, so the held run names
+// infra/legacy-network rather than a temporary directory on this server.
+func seedHeldDestroy(ctx context.Context, d Deps, projectID string, log *zap.Logger) {
 	plan, err := d.Submitter.Submit(ctx, "", "", seedOpts(ctx, d, "api", "", "deploy-bot",
 		map[string]string{"env": "prod", "ticket": "OPS-511"},
-		run.WithTool(run.ToolTerraform), run.WithCommand(legacyDir))...)
+		run.WithTool(run.ToolTerraform), run.WithCommand(projectLegacyNetwork),
+		run.WithProject(projectID))...)
 	if err != nil {
 		log.Warn("demo: seed held destroy: " + err.Error())
 		return
@@ -619,10 +678,15 @@ func normalizeOneClaim(ctx context.Context, d Deps, r *run.Run, log *zap.Logger)
 // shows the engine driving every tool rather than Ansible alone. Bash always runs. Python, Terraform,
 // and Go run only when their binary is present, so a missing tool is skipped rather than left as
 // an exec-not-found failure. The mixed pipeline provisions with whichever infra tool is available,
-// then configures with Ansible and verifies with Bash, so it is always a real multi-tool graph that
+// then migrates with Ansible and verifies with Bash, so it is always a real multi-tool graph that
 // finishes cleanly on whatever host serves the demo.
-func seedMultiTool(ctx context.Context, d Deps, tfDir, playbook, inv string, ids seededIDs,
-	log *zap.Logger) error {
+//
+// The Terraform plan and the pipeline are drawn from the database project, the way a real install
+// runs a Terraform root, so each names its root by the project-relative infra/network. Named by a
+// path on this server instead, the plan check keyed the Fleet and Drift rows on the materialized
+// temporary directory, and the public demo listed a host called /tmp/switchtender-demo-assets-NNN/...
+func seedMultiTool(ctx context.Context, d Deps, ids seededIDs, log *zap.Logger) error {
+	dbProjectID := ids.id(ids.Projects, dbProject, "")
 	// The tools this host cannot run, so the end of seeding can say what the demo will not show
 	// rather than leaving three skips in the log for somebody to notice.
 	var missing []string
@@ -654,7 +718,8 @@ func seedMultiTool(ctx context.Context, d Deps, tfDir, playbook, inv string, ids
 	if have("terraform") {
 		tf, err := d.Submitter.Submit(ctx, "", "",
 			seedOpts(ctx, d, "api", "", "deploy-bot", map[string]string{"env": "prod", "team": "network"},
-				run.WithTool(run.ToolTerraform), run.WithCommand(tfDir), run.WithDryRun(true))...)
+				run.WithTool(run.ToolTerraform), run.WithCommand(projectNetwork), run.WithDryRun(true),
+				run.WithProject(dbProjectID))...)
 		if err != nil {
 			return fmt.Errorf("seed terraform run: %w", err)
 		}
@@ -676,13 +741,13 @@ func seedMultiTool(ctx context.Context, d Deps, tfDir, playbook, inv string, ids
 	}
 
 	steps := []run.PipelineStep{
-		infraStep(tfDir),
-		{Name: "configure", Tool: run.ToolAnsible, Playbook: playbook},
+		infraStep(projectNetwork),
+		{Name: "migrate", Tool: run.ToolAnsible, Playbook: projectMigrate},
 		{Name: "smoke-test", Tool: run.ToolBash, Command: scriptSmoke},
 	}
-	pipe, err := d.Submitter.SubmitPipeline(ctx, "Provision and deploy", inv, steps,
+	pipe, err := d.Submitter.SubmitPipeline(ctx, "Provision and migrate", projectInventory, steps,
 		seedOpts(ctx, d, "template", ids.id(ids.Templates, "Provision network", "tpl_provision"), "admin",
-			map[string]string{"env": "prod", "ticket": "OPS-503"})...)
+			map[string]string{"env": "prod", "ticket": "OPS-503"}, run.WithProject(dbProjectID))...)
 	if err != nil {
 		return fmt.Errorf("seed mixed pipeline: %w", err)
 	}
@@ -875,13 +940,25 @@ func materialize() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := initDemoRepos(dir); err != nil {
-		return "", err
-	}
+	// The host state is written before the repositories are committed, so the drift check, which
+	// runs from a checkout of the web project, finds it beside the desired configuration.
 	if err := writeFleetState(dir); err != nil {
 		return "", err
 	}
+	if err := initDemoRepos(dir); err != nil {
+		return "", err
+	}
 	return dir, nil
+}
+
+// fleetConfigAssets is where the embedded desired and previous configuration live, inside the web
+// project the drift check runs from.
+const fleetConfigAssets = "assets/repos/" + webProject + "/config/"
+
+// fleetDir returns the materialized web project, which holds the drift check, the desired
+// configuration under config/desired, and each host's current configuration under state/.
+func fleetDir(dir string) string {
+	return filepath.Join(dir, "repos", webProject)
 }
 
 // fleetHost is one demo host's configuration state on disk.
@@ -896,7 +973,7 @@ type fleetHost struct {
 // fleetHosts is the demo estate, host for host with assets/inv.ini, and which of each host's
 // configuration files have fallen behind the release the platform is meant to be running.
 //
-// The drift check compares what is written here against assets/config/desired, so what the drift
+// The drift check compares what is written here against config/desired, so what the drift
 // page reports is a real difference between two files. Giving every host the same answer, which is
 // what a check that touches a file on every host does, makes the feature look like it does nothing:
 // the reader cannot tell drift from noise when no host is ever in sync. The spread here is the one
@@ -915,20 +992,20 @@ var fleetHosts = []fleetHost{
 // the check reads them.
 var fleetConfigFiles = []string{"app.conf", "worker.service", "packages.pin"}
 
-// writeFleetState writes each demo host's current configuration under state/, taking the desired
-// file for a host that is in sync and the previous release's file for one that has drifted. The
-// drift check runs against this tree, so it finds a difference on the hosts that carry one and
-// none on the hosts that do not.
+// writeFleetState writes each demo host's current configuration under state/ in the web project,
+// taking the desired file for a host that is in sync and the previous release's file for one that
+// has drifted. The drift check runs against this tree, so it finds a difference on the hosts that
+// carry one and none on the hosts that do not.
 func writeFleetState(dir string) error {
 	for _, h := range fleetHosts {
-		hostDir := filepath.Join(dir, "state", h.Name)
+		hostDir := filepath.Join(fleetDir(dir), "state", h.Name)
 		if err := os.MkdirAll(hostDir, 0o750); err != nil {
 			return fmt.Errorf("demo state for %s: %w", h.Name, err)
 		}
 		for _, name := range fleetConfigFiles {
-			source := "assets/config/desired/" + name
+			source := fleetConfigAssets + "desired/" + name
 			if slices.Contains(h.Stale, name) {
-				source = "assets/config/previous/" + name
+				source = fleetConfigAssets + "previous/" + name
 			}
 			body, err := assets.ReadFile(source)
 			if err != nil {

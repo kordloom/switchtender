@@ -228,6 +228,30 @@ function markTrailTruncated(shown) {
 	}
 }
 
+// wireAuditBeats sets the Show span beats toggle from the address bar and reloads the page with the
+// other choice when it changes, and returns whether beats are shown. They are hidden by default.
+//
+// An install with span beats on writes one every cadence, and the table showed every row it was
+// handed, so on the demo the first page was ninety heartbeats and the changes a reader came to see
+// sat below them. The server leaves the beats out, so the page size and the truncation notice
+// still count only rows the table holds. The choice lives in the address so a link keeps it.
+function wireAuditBeats(params) {
+	const show = params.get("beats") === "1";
+	const toggle = document.getElementById("audit-beats");
+	if (toggle && !toggle.dataset.wired) {
+		toggle.dataset.wired = "1";
+		toggle.checked = show;
+		toggle.addEventListener("change", () => {
+			const next = new URLSearchParams(location.search);
+			if (toggle.checked) next.set("beats", "1");
+			else next.delete("beats");
+			const qs = next.toString();
+			location.href = location.pathname + (qs ? "?" + qs : "");
+		});
+	}
+	return show;
+}
+
 async function loadAudit() {
 	try {
 		// A ?q= arrival is a search, usually a run id from the run page's Audit trail button, so
@@ -236,10 +260,14 @@ async function loadAudit() {
 		const params = new URLSearchParams(location.search);
 		const preset = params.get("q");
 		const keepSeq = params.get("seq");
-		const data = await getJSON("/audit?limit=" + (preset || keepSeq ? 1000 : AUDIT_PAGE));
+		const showBeats = wireAuditBeats(params);
+		const data = await getJSON("/audit?limit=" + (preset || keepSeq ? 1000 : AUDIT_PAGE) +
+			(showBeats ? "" : "&exclude_beats=true"));
 		const entries = data.entries || [];
 		if (entries.length === 0) {
-			showEmpty("No audit entries yet. Every change is recorded here.");
+			showEmpty(showBeats ? "No audit entries yet. Every change is recorded here."
+				: "No changes recorded yet. Every change is recorded here. Span beats are hidden, " +
+					"and Show span beats lists them.");
 			return;
 		}
 		const tbody = document.getElementById("audit");
@@ -339,50 +367,79 @@ function renderLicensedFeature(message) {
 // nothing outside this install fixes its position. A hash chain cannot detect its own truncation: a
 // prefix of a valid chain is a valid chain. Saying so is the difference between evidence and a claim.
 function renderVerifyVerdict(badge, r) {
+	const v = chainVerdict(r);
+	badge.className = "chip " + v.level;
+	badge.textContent = v.badge;
+	setStatus(v.detail);
+}
+
+// chainVerdict reads one answer from GET /v1/audit/verify into the verdict every page shows for it:
+// a level (ok, warn, or failed), the audit page's badge text, a short phrase for the overview tile,
+// and the sentence that says what was and was not checked.
+//
+// The overview tile and the audit page read the same endpoint and used to reach their own verdicts.
+// The tile said "verified" in green whenever the links recomputed, ignoring anchors, while the audit
+// page warned that the same chain was not anchored. An unsatisfied anchor, which the server reports
+// as ok false with no broken entry, read "Chain BROKEN at 0" on the tile while the audit page said an
+// anchor was unsatisfied. A reader who sees two pages disagree about the evidence cannot tell which
+// one to believe, so both take their words and their color from here.
+function chainVerdict(r) {
 	// Zero entries recompute trivially. Reporting that as a verification handed a reader on a fresh
 	// install the product's headline claim, proven, about an empty chain, and the prose overwrote
 	// the "No audit entries yet" card that was the page's only guidance.
 	if (r.count === 0) {
-		badge.className = "chip warn";
-		badge.textContent = "Nothing on the chain yet";
-		setStatus("The chain is empty, so there is nothing to verify. The first change this install " +
-			"is asked to make lands here, and verifying then says something.");
-		return;
+		return {
+			level: "warn",
+			badge: "Nothing on the chain yet",
+			short: "nothing on the chain yet",
+			detail: "The chain is empty, so there is nothing to verify. The first change this install " +
+				"is asked to make lands here, and verifying then says something.",
+		};
 	}
 	if (r.ok && r.anchored > 0) {
-		badge.className = "chip ok";
-		badge.textContent = "Chain verified: " + r.count + " " + plural(r.count, "entry", "entries") +
-			", " + r.anchored + " " + plural(r.anchored, "anchor", "anchors") + " held";
-		setStatus("Every entry recomputes and the chain still satisfies every anchor recorded over it.");
-		return;
+		return {
+			level: "ok",
+			badge: "Chain verified: " + r.count + " " + plural(r.count, "entry", "entries") + ", " +
+				r.anchored + " " + plural(r.anchored, "anchor", "anchors") + " held",
+			short: "verified",
+			detail: "Every entry recomputes and the chain still satisfies every anchor recorded over it.",
+		};
 	}
 	if (r.ok) {
 		// Intact but unanchored: the strongest true statement is that nothing was altered, and that
 		// nothing outside this install can vouch for what is missing from the end.
-		badge.className = "chip warn";
-		badge.textContent = "Chain intact: " + r.count + " " + plural(r.count, "entry", "entries") +
-			", not anchored";
-		setStatus("Every entry recomputes, so nothing in the trail was altered. Nothing outside this " +
-			"install fixes where the trail ends, though, and a hash chain cannot detect its own " +
-			"truncation: dropping entries from the end leaves a chain that still verifies. Run " +
-			"switchtender audit anchor to fix the current head somewhere this install cannot rewrite.");
-		return;
+		return {
+			level: "warn",
+			badge: "Chain intact: " + r.count + " " + plural(r.count, "entry", "entries") +
+				", not anchored",
+			short: "intact, not anchored",
+			detail: "Every entry recomputes, so nothing in the trail was altered. Nothing outside this " +
+				"install fixes where the trail ends, though, and a hash chain cannot detect its own " +
+				"truncation: dropping entries from the end leaves a chain that still verifies. Run " +
+				"switchtender audit anchor to fix the current head somewhere this install cannot " +
+				"rewrite.",
+		};
 	}
-	badge.className = "chip failed";
 	if (r.broke_at > 0) {
-		badge.textContent = "Tampered at entry " + r.broke_at;
-		setStatus("Entry " + r.broke_at + " does not recompute, so the trail was altered at or before " +
-			"it. Every entry after it is unreliable. Preserve the database and compare it against the " +
-			"most recent signed bundle or anchor.");
-		return;
+		return {
+			level: "failed",
+			badge: "Tampered at entry " + r.broke_at,
+			short: "tampered at entry " + r.broke_at,
+			detail: "Entry " + r.broke_at + " does not recompute, so the trail was altered at or " +
+				"before it. Every entry after it is unreliable. Preserve the database and compare it " +
+				"against the most recent signed bundle or anchor.",
+		};
 	}
 	const problems = r.anchor_problems || [];
-	badge.textContent = problems.length === 1
-		? "An anchor is unsatisfied"
-		: problems.length + " anchors are unsatisfied";
-	setStatus("Every entry recomputes, but the chain no longer satisfies " +
-		(problems.length === 1 ? "an anchor" : "anchors") + " recorded over it, which is how a missing " +
-		"tail shows up: " + (problems.length ? problems.join("; ") : "the server gave no detail") + ".");
+	const one = problems.length === 1;
+	return {
+		level: "failed",
+		badge: one ? "An anchor is unsatisfied" : problems.length + " anchors are unsatisfied",
+		short: one ? "an anchor is unsatisfied" : problems.length + " anchors are unsatisfied",
+		detail: "Every entry recomputes, but the chain no longer satisfies " +
+			(one ? "an anchor" : "anchors") + " recorded over it, which is how a missing tail shows " +
+			"up: " + (problems.length ? problems.join("; ") : "the server gave no detail") + ".",
+	};
 }
 
 // renderBundleRefusal states why no bundle could be published, in the words the verify verdict

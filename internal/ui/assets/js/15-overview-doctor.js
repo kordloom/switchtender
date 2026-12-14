@@ -158,16 +158,16 @@ function renderOverviewMetrics(runs, hosts, summary, chain) {
 		// ticket or an import preview among them, each outcome and decision, and each span beat. The
 		// tile called all of that changes, so a quiet install whose newest entries are beats read as
 		// busy. It says entries, which is what the verdict counts.
-		const empty = chain.count === 0;
-		const chainLabel = empty ? "Nothing on the chain yet"
-			: chain.ok ? plural(chain.count, "Entry", "Entries") + " on the chain \u00b7 verified"
-				: "Chain BROKEN at " + chain.broke_at;
-		const chainCard = statCard(chain.count, chainLabel, empty ? "" : chain.ok ? "ok" : "failed");
-		chainCard.dataset.tip = empty
-			? "Nothing has been recorded yet. The first change lands here. Click for the trail"
-			: chain.ok
-				? "Every entry hash-verified against the tamper-evident chain. Click for the trail"
-				: "The chain does not verify. Open the audit trail";
+		//
+		// The words and the color are the audit page's, from chainVerdict, so an unanchored chain
+		// reads "intact, not anchored" in the warning color here as it does there, and an
+		// unsatisfied anchor is named as one rather than as a break at entry 0.
+		const v = chainVerdict(chain);
+		const chainLabel = chain.count === 0 ? v.badge
+			: plural(chain.count, "Entry", "Entries") + " on the chain \u00b7 " + v.short;
+		const tone = { ok: "ok", warn: "changed", failed: "failed" }[v.level];
+		const chainCard = statCard(chain.count, chainLabel, tone);
+		chainCard.dataset.tip = v.badge + ". Click for the trail";
 		chainCard.style.cursor = "pointer";
 		chainCard.addEventListener("click", () => { location.href = "/ui/audit"; });
 		el.appendChild(chainCard);

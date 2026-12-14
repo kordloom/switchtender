@@ -35,7 +35,10 @@ type auditResponse struct {
 	HasMore bool `json:"has_more"`
 }
 
-// auditHandler returns a page of recent audit entries, newest first.
+// auditHandler returns a page of recent audit entries, newest first. With exclude_beats=true the
+// page leaves out span beats, which an install with beats on writes every cadence, so a reader
+// looking for changes is not handed a page of heartbeats. The store filters, so limit and has_more
+// count only the entries the page can hold.
 func auditHandler(store audit.Store, log *zap.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if store == nil {
@@ -48,9 +51,20 @@ func auditHandler(store audit.Store, log *zap.Logger) http.HandlerFunc {
 				limit = min(n, maxAuditPage)
 			}
 		}
+		list := store.List
+		if v := r.URL.Query().Get("exclude_beats"); v != "" {
+			exclude, err := strconv.ParseBool(v)
+			if err != nil {
+				respondError(w, log, http.StatusBadRequest, "exclude_beats must be true or false")
+				return
+			}
+			if exclude {
+				list = store.ListWithoutBeats
+			}
+		}
 		// Read one entry past the page so a cut trail is reported as cut. A reader handed a
 		// truncated trail with a count equal to its length believes it saw every change there was.
-		entries, err := store.List(r.Context(), limit+1)
+		entries, err := list(r.Context(), limit+1)
 		if err != nil {
 			log.Error("server: list audit entries: " + err.Error())
 			respondError(w, log, http.StatusInternalServerError, "could not read the audit trail")

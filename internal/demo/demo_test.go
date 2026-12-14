@@ -141,7 +141,7 @@ func TestSeedAnchorsDegradesToUnanchoredOffline(t *testing.T) {
 
 	// Test 0: an unreachable authority is a warning, not a failure, and saves nothing.
 	seedAnchors(ctx, Deps{
-		Audit: store, AnchorTSA: "http://127.0.0.1:1", InstallID: "install-demo",
+		Audit: store, AnchorTSAs: []string{"http://127.0.0.1:1"}, InstallID: "install-demo",
 	}, zap.NewNop())
 	anchors, err := anchorStore.Anchors(ctx, 0)
 	if err != nil {
@@ -154,7 +154,7 @@ func TestSeedAnchorsDegradesToUnanchoredOffline(t *testing.T) {
 	// Test 1: no authority configured skips silently, which is what hermetic seeds rely on.
 	seedAnchors(ctx, Deps{Audit: store, InstallID: "install-demo"}, zap.NewNop())
 	// Test 2: no install identity skips too, rather than minting an anchor bound to nothing.
-	seedAnchors(ctx, Deps{Audit: store, AnchorTSA: "http://127.0.0.1:1"}, zap.NewNop())
+	seedAnchors(ctx, Deps{Audit: store, AnchorTSAs: []string{"http://127.0.0.1:1"}}, zap.NewNop())
 	anchors, err = anchorStore.Anchors(ctx, 0)
 	if err != nil {
 		t.Fatalf("anchors: %v", err)

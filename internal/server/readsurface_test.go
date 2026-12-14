@@ -586,6 +586,11 @@ func (u *unreadableAudits) SpanBeats(context.Context, int) ([]*audit.Entry, erro
 // List returns nothing.
 func (u *unreadableAudits) List(context.Context, int) ([]*audit.Entry, error) { return nil, u.err }
 
+// ListWithoutBeats returns nothing.
+func (u *unreadableAudits) ListWithoutBeats(context.Context, int) ([]*audit.Entry, error) {
+	return nil, u.err
+}
+
 // Chain returns nothing.
 func (u *unreadableAudits) Chain(context.Context) ([]*audit.Entry, error) { return nil, u.err }
 

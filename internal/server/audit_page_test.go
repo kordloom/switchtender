@@ -106,3 +106,81 @@ func TestAuditPageSaysWhenTheTrailIsCut(t *testing.T) {
 		})
 	}
 }
+
+// TestAuditPageLeavesOutBeatsOnRequest pins exclude_beats. An install with span beats on writes one
+// every cadence, and on the demo they filled the whole first page of the audit view, so the changes a
+// reader came for sat below ninety heartbeats. The filter is the store's, so has_more still answers
+// whether older changes remain rather than whether older rows of any kind do.
+func TestAuditPageLeavesOutBeatsOnRequest(t *testing.T) {
+	t.Parallel()
+	// Three changes with two beats after each, so the newest rows are all beats.
+	audits := audit.NewMemStore()
+	base := time.Date(2026, 8, 11, 9, 0, 0, 0, time.UTC)
+	at := base
+	for i := range 3 {
+		at = at.Add(time.Minute)
+		if err := audits.Append(context.Background(), &audit.Entry{
+			ID: audit.NewID(), At: at, Actor: "root", Method: "POST",
+			Path: fmt.Sprintf("/v1/runs/run_%d", i),
+		}); err != nil {
+			t.Fatalf("Append() error = %v", err)
+		}
+		for range 2 {
+			at = at.Add(time.Minute)
+			if _, err := audits.AppendSpanBeat(context.Background(), at, 60); err != nil {
+				t.Fatalf("AppendSpanBeat() error = %v", err)
+			}
+		}
+	}
+	handler := New(run.NewMemStore(), &fakeSubmitter{}, zap.NewNop(), WithAudit(audits)).Handler()
+
+	tests := []struct {
+		// Query is the request's query string.
+		Query string
+		// WantCode is the response status.
+		WantCode int
+		// WantPaths is the path of every entry on the page, in order.
+		WantPaths []string
+		// WantHasMore is the page's has_more.
+		WantHasMore bool
+	}{{ // Test 0: Beats are left out and the changes come first.
+		Query: "?exclude_beats=true&limit=5", WantCode: http.StatusOK,
+		WantPaths: []string{"/v1/runs/run_2", "/v1/runs/run_1", "/v1/runs/run_0"},
+	}, { // Test 1: A page cut short of the changes says older ones remain.
+		Query: "?exclude_beats=1&limit=2", WantCode: http.StatusOK,
+		WantPaths: []string{"/v1/runs/run_2", "/v1/runs/run_1"}, WantHasMore: true,
+	}, { // Test 2: false is the whole trail, beats included.
+		Query: "?exclude_beats=false&limit=2", WantCode: http.StatusOK,
+		WantPaths:   []string{"/span/6?count=0&cadence_s=60", "/span/5?count=1&cadence_s=60"},
+		WantHasMore: true,
+	}, { // Test 3: A value that is not a boolean is refused rather than guessed at.
+		Query: "?exclude_beats=maybe", WantCode: http.StatusBadRequest,
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/audit"+test.Query, nil))
+			if rec.Code != test.WantCode {
+				t.Fatalf("GET /v1/audit%s = %d, want %d", test.Query, rec.Code, test.WantCode)
+			}
+			if test.WantCode != http.StatusOK {
+				return
+			}
+			var got auditResponse
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatalf("decode audit response: %v", err)
+			}
+			var gotPaths []string
+			for _, e := range got.Entries {
+				gotPaths = append(gotPaths, e.Path)
+			}
+			if diff := cmp.Diff(test.WantPaths, gotPaths, cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("page mismatch (-want +got):\n%s", diff)
+			}
+			if got.HasMore != test.WantHasMore {
+				t.Errorf("has_more = %v, want %v", got.HasMore, test.WantHasMore)
+			}
+		})
+	}
+}

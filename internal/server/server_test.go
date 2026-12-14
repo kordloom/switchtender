@@ -2284,6 +2284,11 @@ func (f *failingAudits) SpanBeats(context.Context, int) ([]*audit.Entry, error) 
 // List returns nothing.
 func (f *failingAudits) List(context.Context, int) ([]*audit.Entry, error) { return nil, nil }
 
+// ListWithoutBeats returns nothing.
+func (f *failingAudits) ListWithoutBeats(context.Context, int) ([]*audit.Entry, error) {
+	return nil, nil
+}
+
 // Chain returns nothing.
 func (f *failingAudits) Chain(context.Context) ([]*audit.Entry, error) { return nil, nil }
 

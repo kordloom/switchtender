@@ -17,7 +17,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// driftPlay is the shape of assets/drift.yml a test needs: the play's name and the check mode it is
+// driftPlay is the shape of assets/repos/web-platform/drift.yml a test needs: the play's name and the check mode it is
 // pinned to.
 type driftPlay struct {
 	// Name is the play name the run output shows.
@@ -28,19 +28,19 @@ type driftPlay struct {
 	Tasks []map[string]any `yaml:"tasks"`
 }
 
-// readDriftPlay returns the single play assets/drift.yml declares.
+// readDriftPlay returns the single play assets/repos/web-platform/drift.yml declares.
 func readDriftPlay(t *testing.T) driftPlay {
 	t.Helper()
-	body, err := assets.ReadFile("assets/drift.yml")
+	body, err := assets.ReadFile("assets/repos/web-platform/drift.yml")
 	if err != nil {
-		t.Fatalf("read assets/drift.yml: %v", err)
+		t.Fatalf("read assets/repos/web-platform/drift.yml: %v", err)
 	}
 	var plays []driftPlay
 	if err := yaml.Unmarshal(body, &plays); err != nil {
-		t.Fatalf("parse assets/drift.yml: %v", err)
+		t.Fatalf("parse assets/repos/web-platform/drift.yml: %v", err)
 	}
 	if len(plays) != 1 {
-		t.Fatalf("assets/drift.yml holds %d plays, want one", len(plays))
+		t.Fatalf("assets/repos/web-platform/drift.yml holds %d plays, want one", len(plays))
 	}
 	return plays[0]
 }
@@ -60,11 +60,11 @@ func TestDriftCheckIsPinnedToCheckMode(t *testing.T) {
 		t.Error("the drift play has no name, so its runs list under a blank heading")
 	}
 	if !play.CheckMode {
-		t.Error("assets/drift.yml does not pin check_mode, so a run without --check erases the " +
+		t.Error("assets/repos/web-platform/drift.yml does not pin check_mode, so a run without --check erases the " +
 			"demo's drift")
 	}
 	if len(play.Tasks) == 0 {
-		t.Fatal("assets/drift.yml declares no tasks, so the drift page would report nothing at all")
+		t.Fatal("assets/repos/web-platform/drift.yml declares no tasks, so the drift page would report nothing at all")
 	}
 	for i, task := range play.Tasks {
 		if _, ok := task["copy"]; !ok {
@@ -77,8 +77,8 @@ func TestDriftCheckIsPinnedToCheckMode(t *testing.T) {
 }
 
 // writeDemoAssetTree writes the embedded assets and the per-host configuration state into dir, the
-// tree the drift check runs against. It skips the sample repositories, which the check never reads
-// and which materialize turns into git working copies.
+// tree the drift check runs against from the web project at fleetDir(dir). It writes the
+// repositories as plain files, without the git history materialize gives them.
 func writeDemoAssetTree(t *testing.T, dir string) {
 	t.Helper()
 	err := fs.WalkDir(assets, "assets", func(path string, entry fs.DirEntry, walkErr error) error {
@@ -88,9 +88,6 @@ func writeDemoAssetTree(t *testing.T, dir string) {
 		rel, err := filepath.Rel("assets", path)
 		if err != nil {
 			return err
-		}
-		if rel == "repos" {
-			return fs.SkipDir
 		}
 		target := filepath.Join(dir, rel)
 		if entry.IsDir() {
@@ -189,11 +186,11 @@ func TestDriftCheckReportsDriftWithoutErasingIt(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeDemoAssetTree(t, dir)
-	before := digestTree(t, filepath.Join(dir, "state"))
+	before := digestTree(t, filepath.Join(fleetDir(dir), "state"))
 
 	// No --check, which is how a visitor holding these assets would start it.
 	cmd := exec.Command(bin, "-i", "inv.ini", "drift.yml")
-	cmd.Dir = dir
+	cmd.Dir = fleetDir(dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("ansible-playbook error = %v, output:\n%s", err, out)
@@ -206,7 +203,7 @@ func TestDriftCheckReportsDriftWithoutErasingIt(t *testing.T) {
 	if diff := cmp.Diff(want, recapChanged(t, string(out)), cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("reported drift mismatch (-want +got):\n%s\noutput:\n%s", diff, out)
 	}
-	if diff := cmp.Diff(before, digestTree(t, filepath.Join(dir, "state")),
+	if diff := cmp.Diff(before, digestTree(t, filepath.Join(fleetDir(dir), "state")),
 		cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("the check rewrote the fleet state it was reading (-before +after):\n%s", diff)
 	}
@@ -214,7 +211,7 @@ func TestDriftCheckReportsDriftWithoutErasingIt(t *testing.T) {
 	// A second pass has to find the same drift. The failure this guards against reported nothing
 	// the second time, which reads on the drift page as a fleet that quietly repaired itself.
 	second := exec.Command(bin, "-i", "inv.ini", "drift.yml")
-	second.Dir = dir
+	second.Dir = fleetDir(dir)
 	out, err = second.CombinedOutput()
 	if err != nil {
 		t.Fatalf("second ansible-playbook error = %v, output:\n%s", err, out)
@@ -242,10 +239,10 @@ func TestDriftCheckAgreesUnderCheckMode(t *testing.T) {
 	}
 	dir := t.TempDir()
 	writeDemoAssetTree(t, dir)
-	before := digestTree(t, filepath.Join(dir, "state"))
+	before := digestTree(t, filepath.Join(fleetDir(dir), "state"))
 
 	cmd := exec.Command(bin, "-i", "inv.ini", "drift.yml", "--check")
-	cmd.Dir = dir
+	cmd.Dir = fleetDir(dir)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("ansible-playbook --check error = %v, output:\n%s", err, out)
@@ -259,7 +256,7 @@ func TestDriftCheckAgreesUnderCheckMode(t *testing.T) {
 	if diff := cmp.Diff(want, got, cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("reported drift under --check mismatch (-want +got):\n%s", diff)
 	}
-	if diff := cmp.Diff(before, digestTree(t, filepath.Join(dir, "state")),
+	if diff := cmp.Diff(before, digestTree(t, filepath.Join(fleetDir(dir), "state")),
 		cmpopts.EquateEmpty()); diff != "" {
 		t.Errorf("the check rewrote the fleet state under --check (-before +after):\n%s", diff)
 	}
