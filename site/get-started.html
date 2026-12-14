@@ -129,10 +129,10 @@
 					<div class="gs-num">2</div>
 					<div class="gs-body">
 						<h3>Serve</h3>
-						<p>Start the server. SQLite is the default. Point <code>--db</code> at a Postgres DSN when you want more than one instance. PostgreSQL, including creating a new schema and running active-active HA on it, is free. Set the encryption pair if you plan to store credentials. On a public address with no tokens yet, serve mints your initial admin token and prints it once, so the API requires auth from its very first request; only loopback and <code>--read-only</code> may run open, and it says so.</p>
-						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code><span class="c"># needed for stored secrets and for the addresses and callback keys an import seals, so keep both values</span>
-export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+						<p>Set it up, then start the server. <code>init</code> generates the encryption key and salt that seal stored credentials, writes them to <code>switchtender.env</code>, creates an admin account, and prints its password once. Keep that file: a server started with a different pair cannot open what this one sealed. The account turns authentication on, so the API requires auth from its very first request. SQLite is the default. Point <code>--db</code> at a Postgres DSN when you want more than one instance. PostgreSQL, including creating a new schema and running active-active HA on it, is free.</p>
+						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code>switchtender init --db switchtender.db
+<span class="c"># load the key and salt in each shell that runs switchtender</span>
+set -a; . ./switchtender.env; set +a
 
 switchtender serve --addr :8080 --db switchtender.db</code></pre></div>
 					</div>
@@ -141,7 +141,7 @@ switchtender serve --addr :8080 --db switchtender.db</code></pre></div>
 					<div class="gs-num">3</div>
 					<div class="gs-body">
 						<h3>Open the UI</h3>
-						<p>The whole interface lives at <code>/ui/</code>. Sign in with the admin token serve just printed: pick <em>Use an API token instead</em> on the login page and paste it. This is where you launch runs and read them as a live host-by-task matrix.</p>
+						<p>The whole interface lives at <code>/ui/</code>. Sign in as <code>admin</code> with the password <code>init</code> printed. This is where you launch runs and read them as a live host-by-task matrix.</p>
 						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code>open http://localhost:8080/ui/</code></pre></div>
 					</div>
 				</li>
@@ -149,8 +149,9 @@ switchtender serve --addr :8080 --db switchtender.db</code></pre></div>
 					<div class="gs-num">4</div>
 					<div class="gs-body">
 						<h3>Launch your first run</h3>
-						<p>Click <strong>Launch run</strong> in the UI, or fire one over the API with the token from step 2. No Ansible required for this one. It's a plain Bash run you can watch stream live.</p>
-						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code><span class="c"># the admin token serve printed at startup</span>
+						<p>Click <strong>Launch run</strong> in the UI, or fire one over the API with a token bound to the admin account. No Ansible required for this one. It's a plain Bash run you can watch stream live.</p>
+						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code><span class="c"># mint a token for the admin account, then export the token it prints</span>
+switchtender token new --user admin --name cli --db switchtender.db
 export ST_TOKEN=paste-it-here
 
 curl -s -X POST localhost:8080/v1/runs \
@@ -163,14 +164,14 @@ curl -s -X POST localhost:8080/v1/runs \
 					<div class="gs-num">5</div>
 					<div class="gs-body">
 						<h3>Name your tokens</h3>
-						<p>Unless you start it with <code>--read-only</code> for a public demo, the server never runs open on a network interface: step 2 already minted your initial admin token. Now mint named tokens for each person and each CI job, send them as bearer tokens, and retire the initial one so every credential in the audit trail names its owner.</p>
-						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code>switchtender token new --name admin --db switchtender.db
-switchtender token revoke &lt;initial-token-id&gt; --db switchtender.db</code></pre></div>
+						<p>Unless you start it with <code>--read-only</code> for a public demo, the server never runs open on a network interface: the account from step 2 already turned authentication on. Now give each person and each CI job an account of its own, with tokens bound to it, so every credential in the audit trail names its owner.</p>
+						<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code>SWITCHTENDER_PASSWORD=secret switchtender user new ci-deploy --role operator --db switchtender.db
+switchtender token new --user ci-deploy --name ci --db switchtender.db</code></pre></div>
 					</div>
 				</li>
 			</ol>
 			<div class="gs-callout reveal">
-				<p><strong>On Kubernetes?</strong> The Helm chart in the repository runs the same binary as an ordinary Deployment, with no operator: one server on SQLite with the whole install on a persistent volume, or active-active servers on PostgreSQL. Distributed workers on a Team license run the paid image, which comes with the paid download for you to load into your own registry. Write the keys to a file first and keep it, because every stored credential is sealed against them, and pass the same file to every upgrade:</p>
+				<p><strong>On Kubernetes?</strong> The Helm chart in the repository runs the same binary as an ordinary Deployment, with no operator: one server on SQLite with the whole install on a persistent volume, or active-active servers on PostgreSQL. Distributed workers on a Team license run the paid image, which comes with the paid download for you to load into your own registry. The pods do not run <code>init</code>, so generate the keys with <code>openssl</code>, write them to a file first, and keep it, because every stored credential is sealed against them, and pass the same file to every upgrade:</p>
 				<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code>git clone https://github.com/kordloom/switchtender
 cd switchtender
 printf 'encryptionKey: "%s"\nencryptionSalt: "%s"\nauditKey: "%s"\n' \

@@ -48,7 +48,9 @@ It downloads ansible-core 2.21.4 from PyPI, checks every file against a hash the
 installs it into `ansible/` beside `switchtender.db`, where the server finds it with no restart.
 That release needs Python 3.12 to 3.14. On Python 3.11 add `--version 2.19`, and on 3.10
 `--version 2.17`. The `python3` macOS ships is 3.9, so install one there first with
-`brew install python@3.14`. Homebrew's plain `python` is now 3.15, which this release refuses. Debian
+`brew install python@3.14`. Homebrew's plain `python` is now 3.15, which this release has not
+declared support for: the install prefers a 3.12 to 3.14 it finds, and takes 3.15 with a warning
+only when there is none. Debian
 and Ubuntu package the `venv` module separately, such as `python3.12-venv`, and the install names
 the package when it is missing. The directory and every directory above it must be writable only by
 that account or root, or the install refuses it. [Managed Ansible runtime](ansible-runtime.md)
@@ -56,20 +58,22 @@ covers offline installs, workers, and the desktop app.
 
 ## Run the server
 
-    export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-    export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+    switchtender init --db switchtender.db
+    set -a; . ./switchtender.env; set +a
     switchtender serve --addr :8080 --db switchtender.db
 
-The key and salt together seal stored credentials at rest with argon2id and AES-256-GCM. Keep both
-with your other secrets: a server started with a different pair cannot open the credentials sealed
-under this one. Without them the server still runs, but credential features stay off.
+`init` generates the encryption key and salt, writes them to `switchtender.env`, creates an `admin`
+account, and prints its password once. The key and salt together seal stored credentials at rest
+with argon2id and AES-256-GCM. Keep the file with your other secrets: a server started with a
+different pair cannot open the credentials sealed under this one. The `set -a` line loads it into
+the shell, so repeat it in any new shell that runs `switchtender`.
 
-The first start on an empty database mints an initial admin token and prints it once, so the API
-is authenticated from the first request. Export it for the commands below:
+The account turns authentication on, so the API asks for a token from the first request. Open
+http://localhost:8080 for the web UI and sign in as `admin` with that password. For the API, mint a
+token bound to the account and export the `token` value it prints:
 
-    export ST_TOKEN=<the token serve printed>
-
-Open http://localhost:8080 for the web UI and sign in with that token, or use the API directly.
+    switchtender token new --db switchtender.db --user admin --name cli
+    export ST_TOKEN=<the token it printed>
 
 A fresh install opens with an empty templates list. `switchtender examples --db switchtender.db`
 seeds a handful of starter templates that run with no project, inventory, or credential, so a first
@@ -128,8 +132,8 @@ nothing able to claim it.
 
 ## Lock down the API
 
-The initial admin token from the first start is yours to keep, but a shared install deserves an
-account for each person and each CI job, with tokens bound to them, so the audit trail says who did
+The admin account and its token are yours to keep, but a shared install deserves an account for
+each person and each CI job, with tokens bound to them, so the audit trail says who did
 what and each token carries only its account's role. Create the accounts:
 
     SWITCHTENDER_PASSWORD=secret switchtender user new operator-jane --role operator --db switchtender.db
@@ -139,10 +143,11 @@ Then mint a token for each, bound with `--user`:
 
     switchtender token new --db switchtender.db --user ci-deploy --name ci
 
-A token minted without `--user` is an admin token that names no account, like the initial one, so
-keep those few.
+A token minted without `--user` is an admin token that names no account, so keep those few.
 
-A loopback bind, or `--read-only`, starts without minting an initial token: a loopback API is
+A server started on an empty database without `init` mints an initial admin token on its first
+start and prints it once, so the API is still authenticated from the first request. A loopback
+bind, or `--read-only`, starts without minting one: a loopback API is
 reachable only from this machine, and a read-only one changes nothing. On a loopback bind the API
 asks for a token from the moment the install holds any token or account.
 
@@ -155,7 +160,7 @@ initial token on a loopback bind too.
 ## Run with Docker
 
 The compose file lives in the repository, so this one needs a checkout rather than the installed
-binary:
+binary. With no binary to run `init`, generate the key and salt with `openssl`, and keep both:
 
     git clone https://github.com/kordloom/switchtender
     cd switchtender
@@ -190,7 +195,8 @@ Keep that key where you can restore it, beside the encryption key and salt.
 ## Set up a production server
 
 For a real install, `init` generates the encryption key and salt, creates the first admin account, and
-writes a config file in one step. It can also write a systemd unit:
+writes a config file in one step. Given a PostgreSQL `--db`, it also generates the audit signing key
+every server and worker on that database shares. It can also write a systemd unit:
 
     sudo useradd --system --create-home --home-dir /var/lib/switchtender switchtender
     sudo -u switchtender -H switchtender init --db /var/lib/switchtender/switchtender.db \
@@ -229,8 +235,9 @@ wrote and skip the move:
 The Helm chart runs the server as an ordinary Deployment, with no operator. By default it is the
 Community shape: one server on SQLite, with the whole install on a persistent volume.
 
-The chart is in the repository, so clone it first if you installed the binary alone. Write the keys
-to a file before you install, so you keep them. The salt has to stay the same for the life of the
+The chart is in the repository, so clone it first if you installed the binary alone. The pods do not
+run `init`, so generate the keys with `openssl` and write them to a file before you install, so you
+keep them. The salt has to stay the same for the life of the
 install, because every stored credential is sealed against it, and a key or a salt generated afresh
 on an upgrade makes every stored secret unreadable:
 

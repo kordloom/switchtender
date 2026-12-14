@@ -183,13 +183,14 @@ every warning.</p>
 </li>
 <li>
 <p>Apply it, with the encryption key and salt set first. They seal each notification target's
-address and each provisioning callback key the export carries as the import stores them. Keep
-both: a server started with a different pair cannot open what the import sealed. Applied
-without a key, the import says which targets will wait for an address the export did carry and
-which callback keys it is dropping, then goes ahead.</p>
-<pre><code> # Keep both values: the server must start with this same pair.
- export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
- export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+address and each provisioning callback key the export carries as the import stores them.
+<code>switchtender init</code> generates both, writes them to <code>switchtender.env</code>, creates an <code>admin</code>
+account, and prints its password once. Keep the file: a server started with a different pair
+cannot open what the import sealed. Applied without a key, the import says which targets will
+wait for an address the export did carry and which callback keys it is dropping, then goes
+ahead.</p>
+<pre><code> switchtender init --db switchtender.db
+ set -a; . ./switchtender.env; set +a
  switchtender import awx awx-export.json --db switchtender.db --apply
 </code></pre>
 </li>
@@ -209,15 +210,16 @@ already in place.</p>
 <p>Do this once to understand the pieces, even if you imported. It mirrors the order you would build a
 job template in AWX.</p>
 <h3 id="1-start-the-server">1. Start the server</h3>
-<pre><code>export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+<pre><code>./switchtender init --db switchtender.db
+set -a; . ./switchtender.env; set +a
 ./switchtender serve --addr :8080 --db switchtender.db
 </code></pre>
-<p>The key and salt seal credentials at rest. Keep both: a server started with a different pair cannot
-open the credentials sealed under this one. Open
-http://localhost:8080 for the UI. On an empty database the first start mints an initial admin token
-and prints it once, so copy it before moving on.</p>
-<h3 id="2-create-your-first-account">2. Create your first account</h3>
+<p><code>init</code> generates the encryption key and salt, writes them to <code>switchtender.env</code>, creates an <code>admin</code>
+account, and prints its password once. The key and salt seal credentials at rest. Keep the file: a
+server started with a different pair cannot open the credentials sealed under this one. If you ran
+<code>init</code> for the import, skip it and source the file it wrote. Open http://localhost:8080 for the UI and sign in as <code>admin</code>.</p>
+<h3 id="2-create-your-own-account">2. Create your own account</h3>
+<p>Give each person an account rather than sharing <code>admin</code>:</p>
 <pre><code>SWITCHTENDER_PASSWORD=secret ./switchtender user new admin-you --role admin --db switchtender.db
 </code></pre>
 <p>Sign in through the UI with that username and password. Roles are admin, operator, and viewer: admins
