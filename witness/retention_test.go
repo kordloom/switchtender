@@ -356,6 +356,9 @@ func TestReenrollingAfterDeletionStartsAFreshMemory(t *testing.T) {
 	}, { // Test 3: The disk refuses to remove the files once the record is renamed. The deletion
 		// stands from the rename, and the next start finishes it.
 		Delete: func(t *testing.T, w *pushWitness, pr *producer) {
+			if os.Geteuid() == 0 {
+				t.Skip("running as root, where file modes do not refuse a removal")
+			}
 			if err := os.Chmod(w.recordDir(pr), 0o500); err != nil {
 				t.Fatalf("Chmod() error = %v", err)
 			}
