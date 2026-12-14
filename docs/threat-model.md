@@ -385,7 +385,9 @@ own user, so while two runs overlap, either one's code can read the other's mate
 credentials. SwitchTender governs what runs. It does not sandbox mutually untrusted code on one
 executor. Give such work an execution image or a worker of its own. A run with no execution image
 shares the server's account. The right to start one without a hold carries that account's reach:
-the database, the producer key, and the approval records.
+the database, the producer key, and the approval records. Unless `--allow-container-ee` and
+`--default-image` are both set, the server and each worker log a warning at startup saying their
+runs execute on that host as that OS user, and the doctor reports the same finding for the server.
 
 **Availability.** Fail-closed means exactly what it says: if the chain cannot be written or the
 policies cannot be read, changes stop. An attacker who can take down the database can halt

@@ -500,6 +500,9 @@ type Server struct {
 	witness WitnessStatuser
 	// runFiles is where this server stages run files, for the doctor, nil when it was not told.
 	runFiles *runFilesState
+	// runExecution is how this server executes runs that pin no image, for the doctor, nil when it
+	// was not told.
+	runExecution *runExecutionState
 	// productVersion stamps the trust document.
 	productVersion string
 	// invSources backs the dynamic inventory source endpoints when configured.
@@ -824,7 +827,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/schedules/preview", previewScheduleHandler(s.log))
 	mux.Handle("GET /v1/doctor", doctorHandler(s.templates, s.schedules, s.credentials, s.inventories, s.projects,
 		s.canSign, s.runFiles, ansibleCoreOf(s.previewer), s.log,
-		notificationDoctor(s.notifications, s.notificationObjects(), s.log), s.attentionCheck))
+		notificationDoctor(s.notifications, s.notificationObjects(), s.log), s.attentionCheck,
+		runExecutionCheck(s.runExecution)))
 	mux.Handle("GET /v1/attention", attentionHandler(s.attention, authz, s.log))
 	mux.Handle("POST /v1/schedules", createScheduleHandler(s.schedules, s.templates, authz, s.log))
 	mux.Handle("GET /v1/schedules", listSchedulesHandler(s.schedules, authz, s.log))

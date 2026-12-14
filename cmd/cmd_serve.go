@@ -508,6 +508,9 @@ func checkServeChoices() error {
 	if err := checkContainerChoices(); err != nil {
 		return err
 	}
+	if err := checkDefaultImage(serveAllowContainerEE, serveDefaultImage); err != nil {
+		return err
+	}
 	if err := checkCallbackFlags(); err != nil {
 		return err
 	}
@@ -1663,6 +1666,8 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	if gerr != nil {
 		return gerr
 	}
+	warnHostExecution(log, serveAllowContainerEE, serveDefaultImage, "the database and keys",
+		server.HostExecutionRemedy)
 	switch posture {
 	case postureWarn:
 		log.Warn("no API tokens exist. The API is UNAUTHENTICATED until you create one. Run: " +
@@ -2107,6 +2112,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 	srv := server.New(store, disp, log, server.WithStreamer(hub),
 		server.WithShutdown(ctx),
 		server.WithRunFiles(runFiles.Source, runFilesReport),
+		server.WithRunExecution(serveAllowContainerEE, serveDefaultImage),
 		server.WithCanceler(disp), server.WithRetrier(disp), server.WithApprover(disp),
 		server.WithDecisions(bundle.Decisions()),
 		// Relay workers hold no notification channels, so the control node announces for them.
