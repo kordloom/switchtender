@@ -44,12 +44,14 @@ var uncovered = map[string]string{ //nolint:gochecknoglobals // Not modified, si
 	"PlanSealed":      "ciphertext the spec binds through PlanSHA256, and wiped when the run ends",
 	"InventoryCheck":  "written while the run executes",
 	"CommitSHA":       "the commit the project synced to, written at execution and held to PinnedCommit",
-	"ImageDigest":     "the image digest resolved at execution",
-	"ResolvedHosts":   "the hosts resolved at execution",
-	"AuditReceipt":    "written after the run ends",
-	"RetryOf":         "lineage shown to people; a retry is built from the row it names and sealed then",
-	"RerunOf":         "lineage shown to people, read by no rule or gate",
-	"IdempotencyKey":  "a dedupe key read at submit before the row exists, never after",
+	"PinnedByGate": "says only who set PinnedCommit, which decides whether a rerun inherits it; the " +
+		"commit itself is sealed through PinnedCommit",
+	"ImageDigest":    "the image digest resolved at execution",
+	"ResolvedHosts":  "the hosts resolved at execution",
+	"AuditReceipt":   "written after the run ends",
+	"RetryOf":        "lineage shown to people; a retry is built from the row it names and sealed then",
+	"RerunOf":        "lineage shown to people, read by no rule or gate",
+	"IdempotencyKey": "a dedupe key read at submit before the row exists, never after",
 }
 
 // testCoverageRun returns a top-level run with a time set and the fact cache on, so its timeout is
