@@ -1003,7 +1003,7 @@ func (s *Server) Handler() http.Handler {
 	if s.relayStore != nil && (s.workerToken != "" || s.workerPools != nil) {
 		handler = relayGate(s.relayHandler(), handler)
 	}
-	return securityHeaders(requestTextGuard(s.log, bodyLimit(handler)))
+	return securityHeaders(requestTextGuard(s.log, requestPathGuard(s.log, bodyLimit(handler))))
 }
 
 // orgResolver returns an OrgResolver that reads a grantable object's owning organization from the
