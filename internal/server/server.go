@@ -865,7 +865,7 @@ func (s *Server) Handler() http.Handler {
 		mux.HandleFunc("GET /auth/saml/metadata", s.saml.Metadata)
 	}
 	mux.Handle("POST /v1/users", createUserHandler(s.users, s.log))
-	mux.Handle("PUT /v1/users/{id}", updateUserHandler(s.users, s.log))
+	mux.Handle("PUT /v1/users/{id}", updateUserHandler(s.users, s.tokens, s.log))
 	mux.Handle("GET /v1/users", listUsersHandler(s.users, s.log))
 	mux.Handle("DELETE /v1/users/{id}", deleteUserHandler(s.users, s.forgeLinks, s.audits, s.log))
 	mux.Handle("POST /v1/credential-types", createCredTypeHandler(s.credTypes, s.log))

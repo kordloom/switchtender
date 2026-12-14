@@ -70,6 +70,23 @@ func (m *memStore) Delete(_ context.Context, id string) error {
 	return nil
 }
 
+// DeleteSessions removes the session tokens of userID other than keepID and returns how many.
+func (m *memStore) DeleteSessions(_ context.Context, userID, keepID string) (int, error) {
+	if userID == "" {
+		return 0, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for id, t := range m.tokens {
+		if t.UserID == userID && t.IsSession() && id != keepID {
+			delete(m.tokens, id)
+			n++
+		}
+	}
+	return n, nil
+}
+
 // FindByHash returns the token with the given hash, or ErrNotFound.
 func (m *memStore) FindByHash(_ context.Context, hash string) (*Token, error) {
 	m.mu.RLock()

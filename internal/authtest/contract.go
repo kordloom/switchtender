@@ -24,6 +24,58 @@ func Contract(t *testing.T, newStore func() auth.Store) {
 	t.Run("list is in time order below the second", func(t *testing.T) {
 		testListTimeOrder(t, newStore())
 	})
+	t.Run("delete sessions ends one account's sessions only", func(t *testing.T) {
+		testDeleteSessions(t, newStore())
+	})
+}
+
+// testDeleteSessions verifies that ending an account's sessions removes that account's session
+// tokens and nothing else: the one session asked to be kept, the account's API and agent tokens,
+// and every token of another account survive.
+func testDeleteSessions(t *testing.T, store auth.Store) {
+	ctx := context.Background()
+	created := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	for _, tok := range []*auth.Token{
+		{ID: "tok_s1", UserID: "user_a", Kind: auth.KindSession},
+		{ID: "tok_s2", UserID: "user_a", Kind: auth.KindSession},
+		{ID: "tok_keep", UserID: "user_a", Kind: auth.KindSession},
+		{ID: "tok_api", UserID: "user_a"},
+		{ID: "tok_agent", UserID: "user_a", Kind: auth.KindAgent},
+		{ID: "tok_other", UserID: "user_b", Kind: auth.KindSession},
+		{ID: "tok_cli", Kind: auth.KindSession},
+	} {
+		tok.Name, tok.Hash, tok.CreatedAt = tok.ID, tok.ID+"h", created
+		if err := store.Save(ctx, tok); err != nil {
+			t.Fatalf("Save(%s) error = %v", tok.ID, err)
+		}
+	}
+	n, err := store.DeleteSessions(ctx, "", "")
+	if err != nil || n != 0 {
+		t.Fatalf("DeleteSessions(no account) = %d, %v, want 0 removed and no error", n, err)
+	}
+	n, err = store.DeleteSessions(ctx, "user_a", "tok_keep")
+	if err != nil {
+		t.Fatalf("DeleteSessions() error = %v", err)
+	}
+	if n != 2 {
+		t.Errorf("DeleteSessions() removed %d, want 2", n)
+	}
+	list, err := store.List(ctx)
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	ids := make([]string, 0, len(list))
+	for _, tok := range list {
+		ids = append(ids, tok.ID)
+	}
+	want := []string{"tok_agent", "tok_api", "tok_cli", "tok_keep", "tok_other"}
+	if diff := cmp.Diff(want, ids); diff != "" {
+		t.Errorf("tokens left mismatch (-want +got):\n%s", diff)
+	}
+	n, err = store.DeleteSessions(ctx, "user_a", "")
+	if err != nil || n != 1 {
+		t.Errorf("DeleteSessions(keep none) = %d, %v, want the kept session removed", n, err)
+	}
 }
 
 // testIssuer verifies who minted a token survives the round trip, both for a token minted over the
