@@ -1010,6 +1010,9 @@ func copyTree(t *testing.T, from, to string) {
 // unchanged, and the retry once the disk recovers is countersigned with one head log line.
 func TestAPushTheWitnessCannotWriteIsNotCountersigned(t *testing.T) {
 	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("running as root, where file modes do not refuse a write")
+	}
 	w := newPushWitness(t)
 	pr := newProducer(t, 8)
 	w.enroll(t, pr, "lic_disk")
