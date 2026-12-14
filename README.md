@@ -299,8 +299,9 @@ container image, which is verified with cosign instead. Or build from source:
 
 Ansible runs need ansible-core, which the binary does not carry. If `ansible-playbook` is not on
 your PATH, install a pinned, hash-checked one beside the database, from the directory you will serve
-in. It needs a `python3` the release supports, 3.12 to 3.14 for the default, and
-[Ansible runtime](docs/ansible-runtime.md) covers older Pythons and offline installs:
+in. It needs a `python3` the release supports, 3.12 to 3.14 for the default, and takes a newer one
+with a warning when it finds none. [Ansible runtime](docs/ansible-runtime.md) covers older Pythons
+and offline installs:
 
     switchtender ansible install
 

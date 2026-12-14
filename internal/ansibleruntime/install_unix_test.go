@@ -127,10 +127,13 @@ func TestInstallFailures(t *testing.T) {
 	}, { // Test 2: A Python below the release's range is refused, stating the range.
 		Python: fakePythonOpts{Version: "3.9.6"}, Want: ErrPython,
 		WantInError: []string{"runs on Python 3.12 to 3.14", "is Python 3.9.6", "--python"},
-	}, { // Test 3: A Python above the release's range is refused.
-		Python: fakePythonOpts{Version: "3.13.1"}, Version: "2.16", Want: ErrPython,
-		WantInError: []string{"runs on Python 3.10 to 3.12", "is Python 3.13.1"},
-	}, { // Test 4: A Python without venv support is refused, naming the package.
+	}, { // Test 3: A Python above the release's range that pip finds no wheel for says why.
+		Python: fakePythonOpts{Version: "3.13.1", NoWheel: true}, Version: "2.16", Want: ErrInstall,
+		WantInError: []string{"has not declared support for Python 3.13", "--python python3.12"},
+	}, { // Test 4: A Python above the release's range that fails verification says why.
+		Python: fakePythonOpts{Version: "3.13.1", Reports: "2.99.0"}, Version: "2.16", Want: ErrVerify,
+		WantInError: []string{"has not declared support for Python 3.13", "--python python3.12"},
+	}, { // Test 5: A Python without venv support is refused, naming the package.
 		Python: fakePythonOpts{Version: "3.12.3", NoVenv: true}, Want: ErrPython,
 		WantInError: []string{"python3.12-venv"},
 	}}

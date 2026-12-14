@@ -236,9 +236,9 @@
 						<div class="gs-num">2</div>
 						<div class="gs-body">
 							<h3>Apply it</h3>
-							<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code># Keep both values: the server must start with this same pair.
-export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+							<div class="code"><button class="copy" aria-label="Copy">Copy</button><pre><code># Keep switchtender.env: the server must start with this same key and salt.
+switchtender init --db switchtender.db
+set -a; . ./switchtender.env; set +a
 switchtender import awx awx-export.json --db switchtender.db --apply</code></pre></div>
 						</div>
 					</li>

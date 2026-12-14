@@ -101,7 +101,8 @@ func init() {
 	}
 	ansibleInstallCmd.Flags().StringVar(&ansiblePython, "python", "",
 		"Python interpreter to build the runtime with. Defaults to python3, then python3.N, "+
-			"on PATH, within the release's supported range.")
+			"on PATH, within the release's supported range, and to a newer one, with a warning, "+
+			"when none is in range. A named one newer than the range is used with the same warning.")
 	ansibleInstallCmd.Flags().StringVar(&ansibleWheels, "wheels", "",
 		"Directory of wheels to install from instead of the package index, for an offline install.")
 	ansibleInstallCmd.Flags().StringVar(&ansibleIndexURL, "index-url", "",

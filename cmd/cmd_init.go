@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/kordloom/switchtender/identity"
+	"github.com/kordloom/switchtender/internal/audit"
 	"github.com/kordloom/switchtender/internal/user"
 	"github.com/kordloom/switchtender/internal/util"
 )
@@ -41,7 +44,9 @@ var initCmd = &cobra.Command{
 	Use:   "init",
 	Short: "Set up a new server: encryption keys, an admin account, and a config file.",
 	Long: "Init generates the encryption key and salt that seal credentials, creates the first admin " +
-		"account, and writes an environment file the server reads. It can also write a systemd unit. " +
+		"account, and writes an environment file the server reads. Given a PostgreSQL --db, the file " +
+		"also holds the audit signing key every server and worker on that database shares. It can " +
+		"also write a systemd unit. " +
 		"Run it once on a fresh install, then start the server.",
 	Args: cobra.NoArgs,
 	RunE: runInit,
@@ -97,6 +102,17 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		return fmt.Errorf("open store: %w", err)
 	}
 	defer func() { _ = bundle.Close() }()
+	auditKey, err := initAuditKey(cmd.Context(), bundle.Audits(), existing.auditKey, initDB)
+	if err != nil {
+		return err
+	}
+	// Init records the admin it creates in the audit chain, which binds the chain to an install.
+	// With a key in hand that has to be the install the key names, or the first server to start with
+	// it would find the chain bound to a different one.
+	if auditKey != "" {
+		restore := setEnv(identity.KeyEnv, auditKey)
+		defer restore()
+	}
 
 	// A rerun finds the admin account the first run made. Creating it again failed on the unique
 	// username, so init could not be rerun at all: not with --force to regenerate a systemd unit,
@@ -129,6 +145,9 @@ func runInit(cmd *cobra.Command, _ []string) error {
 	}
 
 	env := "SWITCHTENDER_ENCRYPTION_KEY=" + key + "\nSWITCHTENDER_ENCRYPTION_SALT=" + salt + "\n"
+	if auditKey != "" {
+		env += identity.KeyEnv + "=" + auditKey + "\n"
+	}
 	if err := os.WriteFile(initConfig, []byte(env), 0o600); err != nil {
 		return fmt.Errorf("write config: %w", err)
 	}
@@ -165,7 +184,7 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(os.Stderr, "The admin account %q already exists, so it was left as it is, password "+
 			"included.\n", initAdmin)
 	}
-	printInitSummary(os.Stderr, generated, password)
+	printInitSummary(os.Stderr, generated, password, auditKey != "")
 	return nil
 }
 
@@ -211,6 +230,8 @@ type initConfigValues struct {
 	key string
 	// salt is the stored encryption salt, empty when the file has none.
 	salt string
+	// auditKey is the stored audit signing seed, empty when the file has none.
+	auditKey string
 }
 
 // readInitConfig reads the key and salt out of an existing environment file, reporting whether the
@@ -232,9 +253,63 @@ func readInitConfig(path string) (initConfigValues, bool) {
 			out.key = value
 		case "SWITCHTENDER_ENCRYPTION_SALT":
 			out.salt = value
+		case identity.KeyEnv:
+			out.auditKey = value
 		}
 	}
 	return out, true
+}
+
+// initAuditKey returns the audit signing seed init writes to the config file, empty for none.
+//
+// A seed the config already holds is kept, and one set in the environment is carried into the file,
+// since a new seed would sign as a different install. Otherwise one is minted only for a shared
+// database that no install has claimed yet. Every server and worker writing that chain must sign as
+// one install, so none of them may mint a key of its own, and init is where the seed they share
+// comes from. A chain already bound to an install keeps the key it has, which init does not hold.
+// A SQLite install keeps its key in a file beside the database instead, out of the environment, the
+// process listing, and the unit, which is what serve already does when the seed is unset.
+func initAuditKey(ctx context.Context, audits audit.Store, stored, db string) (string, error) {
+	if stored != "" {
+		return stored, nil
+	}
+	if seed := os.Getenv(identity.KeyEnv); seed != "" {
+		if err := identity.CheckSeed(seed); err != nil {
+			return "", fmt.Errorf("%w: %w", errBadAuditKey, err)
+		}
+		return seed, nil
+	}
+	if !isPostgresDSN(db) {
+		return "", nil
+	}
+	bound, err := chainInstall(ctx, audits)
+	if err != nil {
+		return "", fmt.Errorf("read the install the audit chain belongs to: %w", err)
+	}
+	if bound != "" {
+		fmt.Fprintf(os.Stderr, "The audit chain already belongs to install %s, so no audit key was "+
+			"generated. Add %s with that install's seed to %s.\n", bound, identity.KeyEnv, initConfig)
+		return "", nil
+	}
+	seed, err := randomHex(ed25519.SeedSize)
+	if err != nil {
+		return "", fmt.Errorf("generate audit key: %w", err)
+	}
+	return seed, nil
+}
+
+// setEnv sets name to value for this process and returns the function that puts back what was
+// there before.
+func setEnv(name, value string) func() {
+	prev, had := os.LookupEnv(name)
+	_ = os.Setenv(name, value)
+	return func() {
+		if had {
+			_ = os.Setenv(name, prev)
+			return
+		}
+		_ = os.Unsetenv(name)
+	}
 }
 
 // randomHex returns n random bytes as a hex string, so a key, salt, or password is unpredictable.
@@ -341,14 +416,19 @@ func unitAccount() (name, group string, err error) {
 // printInitSummary writes the setup result and the next steps to w, which is stderr so stdout
 // stays clean. The admin password is shown once, since it is not stored in the clear. With a unit,
 // the steps move the key into the root-owned file the unit loads and remove the copy init wrote,
-// since a run with no execution image runs as this account and could read it.
-func printInitSummary(w io.Writer, generated bool, password string) {
+// since a run with no execution image runs as this account and could read it. auditKey reports
+// that the config file also holds the audit signing key.
+func printInitSummary(w io.Writer, generated bool, password string, auditKey bool) {
 	fmt.Fprintln(w, "SwitchTender is set up.")
 	fmt.Fprintln(w, "  admin account: "+initAdmin)
 	if generated {
 		fmt.Fprintln(w, "  admin password: "+password+"  (shown once, save it now)")
 	}
-	fmt.Fprintln(w, "  config file:   "+initConfig+"  (holds the encryption key, keep it safe)")
+	holds := "the encryption key"
+	if auditKey {
+		holds = "the encryption key and the audit signing key"
+	}
+	fmt.Fprintln(w, "  config file:   "+initConfig+"  (holds "+holds+", keep it safe)")
 	fmt.Fprintln(w, "  database:      "+initDB)
 	if initSystemd != "" {
 		cfg := util.ShellQuote(initConfig)

@@ -179,7 +179,7 @@ func TestInitSummaryMovesTheKeyWhereRunsCannotReadIt(t *testing.T) {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			setString(t, &initSystemd, test.Systemd)
 			var buf bytes.Buffer
-			printInitSummary(&buf, false, "")
+			printInitSummary(&buf, false, "", false)
 			lines := strings.Split(buf.String(), "\n")
 			at := 0
 			for _, want := range test.WantLines {

@@ -112,24 +112,29 @@ run it:</p>
 installs it into <code>ansible/</code> beside <code>switchtender.db</code>, where the server finds it with no restart.
 That release needs Python 3.12 to 3.14. On Python 3.11 add <code>--version 2.19</code>, and on 3.10
 <code>--version 2.17</code>. The <code>python3</code> macOS ships is 3.9, so install one there first with
-<code>brew install python@3.14</code>. Homebrew's plain <code>python</code> is now 3.15, which this release refuses. Debian
+<code>brew install python@3.14</code>. Homebrew's plain <code>python</code> is now 3.15, which this release has not
+declared support for: the install prefers a 3.12 to 3.14 it finds, and takes 3.15 with a warning
+only when there is none. Debian
 and Ubuntu package the <code>venv</code> module separately, such as <code>python3.12-venv</code>, and the install names
 the package when it is missing. The directory and every directory above it must be writable only by
 that account or root, or the install refuses it. <a href="/docs/ansible-runtime">Managed Ansible runtime</a>
 covers offline installs, workers, and the desktop app.</p>
 <h2 id="run-the-server">Run the server</h2>
-<pre><code>export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+<pre><code>switchtender init --db switchtender.db
+set -a; . ./switchtender.env; set +a
 switchtender serve --addr :8080 --db switchtender.db
 </code></pre>
-<p>The key and salt together seal stored credentials at rest with argon2id and AES-256-GCM. Keep both
-with your other secrets: a server started with a different pair cannot open the credentials sealed
-under this one. Without them the server still runs, but credential features stay off.</p>
-<p>The first start on an empty database mints an initial admin token and prints it once, so the API
-is authenticated from the first request. Export it for the commands below:</p>
-<pre><code>export ST_TOKEN=&lt;the token serve printed&gt;
+<p><code>init</code> generates the encryption key and salt, writes them to <code>switchtender.env</code>, creates an <code>admin</code>
+account, and prints its password once. The key and salt together seal stored credentials at rest
+with argon2id and AES-256-GCM. Keep the file with your other secrets: a server started with a
+different pair cannot open the credentials sealed under this one. The <code>set -a</code> line loads it into
+the shell, so repeat it in any new shell that runs <code>switchtender</code>.</p>
+<p>The account turns authentication on, so the API asks for a token from the first request. Open
+http://localhost:8080 for the web UI and sign in as <code>admin</code> with that password. For the API, mint a
+token bound to the account and export the <code>token</code> value it prints:</p>
+<pre><code>switchtender token new --db switchtender.db --user admin --name cli
+export ST_TOKEN=&lt;the token it printed&gt;
 </code></pre>
-<p>Open http://localhost:8080 for the web UI and sign in with that token, or use the API directly.</p>
 <p>A fresh install opens with an empty templates list. <code>switchtender examples --db switchtender.db</code>
 seeds a handful of starter templates that run with no project, inventory, or credential, so a first
 launch works on the spot. It skips a template whose name is already present, so it is safe to re-run.</p>
@@ -173,8 +178,8 @@ competes for queued runs:</p>
 it to a worker serving that name, so it is refused on Community rather than accepted and left with
 nothing able to claim it.</p>
 <h2 id="lock-down-the-api">Lock down the API</h2>
-<p>The initial admin token from the first start is yours to keep, but a shared install deserves an
-account for each person and each CI job, with tokens bound to them, so the audit trail says who did
+<p>The admin account and its token are yours to keep, but a shared install deserves an account for
+each person and each CI job, with tokens bound to them, so the audit trail says who did
 what and each token carries only its account's role. Create the accounts:</p>
 <pre><code>SWITCHTENDER_PASSWORD=secret switchtender user new operator-jane --role operator --db switchtender.db
 SWITCHTENDER_PASSWORD=secret switchtender user new ci-deploy --role operator --db switchtender.db
@@ -182,9 +187,10 @@ SWITCHTENDER_PASSWORD=secret switchtender user new ci-deploy --role operator --d
 <p>Then mint a token for each, bound with <code>--user</code>:</p>
 <pre><code>switchtender token new --db switchtender.db --user ci-deploy --name ci
 </code></pre>
-<p>A token minted without <code>--user</code> is an admin token that names no account, like the initial one, so
-keep those few.</p>
-<p>A loopback bind, or <code>--read-only</code>, starts without minting an initial token: a loopback API is
+<p>A token minted without <code>--user</code> is an admin token that names no account, so keep those few.</p>
+<p>A server started on an empty database without <code>init</code> mints an initial admin token on its first
+start and prints it once, so the API is still authenticated from the first request. A loopback
+bind, or <code>--read-only</code>, starts without minting one: a loopback API is
 reachable only from this machine, and a read-only one changes nothing. On a loopback bind the API
 asks for a token from the moment the install holds any token or account.</p>
 <p>An install with no account or token must not be put behind a proxy or a tunnel. It answers its own
@@ -194,7 +200,7 @@ run <code>switchtender init</code> or mint a token first. A server started with 
 initial token on a loopback bind too.</p>
 <h2 id="run-with-docker">Run with Docker</h2>
 <p>The compose file lives in the repository, so this one needs a checkout rather than the installed
-binary:</p>
+binary. With no binary to run <code>init</code>, generate the key and salt with <code>openssl</code>, and keep both:</p>
 <pre><code>git clone https://github.com/kordloom/switchtender
 cd switchtender
 export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
@@ -223,7 +229,8 @@ running the public build, which would read the license and unlock nothing.</p>
 <p>Keep that key where you can restore it, beside the encryption key and salt.</p>
 <h2 id="set-up-a-production-server">Set up a production server</h2>
 <p>For a real install, <code>init</code> generates the encryption key and salt, creates the first admin account, and
-writes a config file in one step. It can also write a systemd unit:</p>
+writes a config file in one step. Given a PostgreSQL <code>--db</code>, it also generates the audit signing key
+every server and worker on that database shares. It can also write a systemd unit:</p>
 <pre><code>sudo useradd --system --create-home --home-dir /var/lib/switchtender switchtender
 sudo -u switchtender -H switchtender init --db /var/lib/switchtender/switchtender.db \
   --config /var/lib/switchtender/switchtender.env \
@@ -256,8 +263,9 @@ switchtender serve --db /var/lib/switchtender/switchtender.db --addr :8443 \
 <h2 id="run-on-kubernetes">Run on Kubernetes</h2>
 <p>The Helm chart runs the server as an ordinary Deployment, with no operator. By default it is the
 Community shape: one server on SQLite, with the whole install on a persistent volume.</p>
-<p>The chart is in the repository, so clone it first if you installed the binary alone. Write the keys
-to a file before you install, so you keep them. The salt has to stay the same for the life of the
+<p>The chart is in the repository, so clone it first if you installed the binary alone. The pods do not
+run <code>init</code>, so generate the keys with <code>openssl</code> and write them to a file before you install, so you
+keep them. The salt has to stay the same for the life of the
 install, because every stored credential is sealed against it, and a key or a salt generated afresh
 on an upgrade makes every stored secret unreadable:</p>
 <pre><code>git clone https://github.com/kordloom/switchtender

@@ -242,9 +242,15 @@ func build(ctx context.Context, dir string, lock *Lock, py *python, wheels, inde
 		return nil, fmt.Errorf("%w: the new environment's Python did not report its version: %w",
 			ErrInstall, err)
 	}
-	if !pythonInRange(version, lock) {
+	// The environment's own Python is the one judged, and the one warned about, since it is what
+	// every run starts.
+	fit := pythonFitFor(version, lock)
+	switch fit {
+	case pythonRefused:
 		return nil, fmt.Errorf("%w: the new environment runs Python %s, and ansible-core %s runs on "+
 			"Python %s to %s", ErrPython, version, lock.Release, lock.PythonMin, lock.PythonMax)
+	case pythonNewer:
+		fmt.Fprint(out, newerPythonWarning(version, lock))
 	}
 	lockPath := filepath.Join(dir, lockCopyName)
 	if err := os.WriteFile(lockPath, lock.Content, 0o644); err != nil {
@@ -258,6 +264,14 @@ func build(ctx context.Context, dir string, lock *Lock, py *python, wheels, inde
 				"package index or mirror served bytes the lock does not record: %s", ErrInstall,
 				ErrHashMismatch, lock.Release, tail)
 		}
+		// A package with compiled parts ships one wheel per Python, and the lock records only the
+		// wheels published when it was written, so a Python past the ceiling can find none.
+		if fit == pythonNewer {
+			return nil, fmt.Errorf("%w: pip install: %w. ansible-core %s has not declared support "+
+				"for Python %s, and the lock may hold no prebuilt wheel for it. Install Python %s "+
+				"and pass --python python%s: %s", ErrInstall, err, lock.Release, minorOf(version),
+				lock.PythonMax, lock.PythonMax, tail)
+		}
 		return nil, fmt.Errorf("%w: pip install: %w: %s", ErrInstall, err, tail)
 	}
 	// Built under a permissive umask, the environment would be writable by other accounts, and a
@@ -266,6 +280,11 @@ func build(ctx context.Context, dir string, lock *Lock, py *python, wheels, inde
 		return nil, fmt.Errorf("%w: %w", ErrInstall, err)
 	}
 	if err := verify(ctx, dir, lock.Release); err != nil {
+		if fit == pythonNewer {
+			return nil, fmt.Errorf("%w. ansible-core %s has not declared support for Python %s, which "+
+				"is the likely cause. Install Python %s and pass --python python%s", err,
+				lock.Release, minorOf(version), lock.PythonMax, lock.PythonMax)
+		}
 		return nil, err
 	}
 	m := marker{Release: lock.Release, Python: version, LockSHA256: lock.SHA256(),

@@ -55,14 +55,15 @@ The fast path. It reads an AWX export and creates the equivalent SwitchTender ob
         switchtender import awx awx-export.json --db switchtender.db
 
 3. Apply it, with the encryption key and salt set first. They seal each notification target's
-   address and each provisioning callback key the export carries as the import stores them. Keep
-   both: a server started with a different pair cannot open what the import sealed. Applied
-   without a key, the import says which targets will wait for an address the export did carry and
-   which callback keys it is dropping, then goes ahead.
+   address and each provisioning callback key the export carries as the import stores them.
+   `switchtender init` generates both, writes them to `switchtender.env`, creates an `admin`
+   account, and prints its password once. Keep the file: a server started with a different pair
+   cannot open what the import sealed. Applied without a key, the import says which targets will
+   wait for an address the export did carry and which callback keys it is dropping, then goes
+   ahead.
 
-        # Keep both values: the server must start with this same pair.
-        export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-        export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+        switchtender init --db switchtender.db
+        set -a; . ./switchtender.env; set +a
         switchtender import awx awx-export.json --db switchtender.db --apply
 
 4. Re-enter secrets. Exports never contain secrets, so credentials arrive as named shells. The
@@ -82,16 +83,18 @@ job template in AWX.
 
 ### 1. Start the server
 
-    export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-    export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+    ./switchtender init --db switchtender.db
+    set -a; . ./switchtender.env; set +a
     ./switchtender serve --addr :8080 --db switchtender.db
 
-The key and salt seal credentials at rest. Keep both: a server started with a different pair cannot
-open the credentials sealed under this one. Open
-http://localhost:8080 for the UI. On an empty database the first start mints an initial admin token
-and prints it once, so copy it before moving on.
+`init` generates the encryption key and salt, writes them to `switchtender.env`, creates an `admin`
+account, and prints its password once. The key and salt seal credentials at rest. Keep the file: a
+server started with a different pair cannot open the credentials sealed under this one. If you ran
+`init` for the import, skip it and source the file it wrote. Open http://localhost:8080 for the UI and sign in as `admin`.
 
-### 2. Create your first account
+### 2. Create your own account
+
+Give each person an account rather than sharing `admin`:
 
     SWITCHTENDER_PASSWORD=secret ./switchtender user new admin-you --role admin --db switchtender.db
 

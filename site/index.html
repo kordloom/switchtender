@@ -274,10 +274,10 @@ switchtender witness --server https://demo.switchtender.com --once</code></pre>
 				<pre><code><span class="c"># 1. preview: read the AWX export, print the plan, write nothing</span>
 switchtender import awx awx-export.json --db switchtender.db
 
-<span class="c"># 2. set the encryption pair the server will run with, and keep both values:
+<span class="c"># 2. generate the encryption pair and an admin account, and keep switchtender.env:
 #    the server must start with this same pair</span>
-export SWITCHTENDER_ENCRYPTION_KEY=$(openssl rand -hex 32)
-export SWITCHTENDER_ENCRYPTION_SALT=$(openssl rand -hex 16)
+switchtender init --db switchtender.db
+set -a; . ./switchtender.env; set +a
 <span class="c">#    then apply: create every project, inventory, template, survey, and schedule</span>
 switchtender import awx awx-export.json --db switchtender.db --apply
 
