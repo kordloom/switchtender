@@ -17,6 +17,8 @@ type fakePythonOpts struct {
 	NoVenv bool
 	// HashMismatch makes pip fail the way it does when a file does not match the lock.
 	HashMismatch bool
+	// NoWheel makes pip fail the way it does when no wheel the lock records fits this Python.
+	NoWheel bool
 	// Reports overrides the release the installed ansible --version reports.
 	Reports string
 }
@@ -59,6 +61,10 @@ case "$1" in
       echo 'ERROR: THESE PACKAGES DO NOT MATCH THE HASHES FROM THE REQUIREMENTS FILE.'
       exit 1
     fi
+    if [ '__NOWHEEL__' = 1 ]; then
+      echo 'ERROR: No matching distribution found for pyyaml==6.0.3'
+      exit 1
+    fi
     release=$(sed -n 's/^ansible-core==\([0-9.]*\).*/\1/p' "$lock")
     if [ -n '__REPORTS__' ]; then release='__REPORTS__'; fi
     bin=$(dirname "$0")
@@ -86,8 +92,13 @@ func fakePython(t *testing.T, opts fakePythonOpts) (string, string) {
 	if opts.HashMismatch {
 		mismatch = "1"
 	}
+	noWheel := "0"
+	if opts.NoWheel {
+		noWheel = "1"
+	}
 	script := strings.NewReplacer("__LOG__", logPath, "__VERSION__", opts.Version,
-		"__VENV__", venv, "__MISMATCH__", mismatch, "__REPORTS__", opts.Reports).
+		"__VENV__", venv, "__MISMATCH__", mismatch, "__NOWHEEL__", noWheel,
+		"__REPORTS__", opts.Reports).
 		Replace(fakePythonScript)
 	path := filepath.Join(dir, "python3")
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {

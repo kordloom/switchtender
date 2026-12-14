@@ -131,17 +131,28 @@ PyPI, a mirror named with <code>--index-url</code>, or a directory of wheels, as
 </tr>
 </tbody>
 </table>
-<p>The install tries <code>python3</code> on PATH, then <code>python3.N</code> for each version in the range, newest first.
-<code>--python</code> names an interpreter instead. When none fits, the install stops before it builds an
-environment and says which range the release needs and which interpreters it found. The default
-release needs Python 3.12 to 3.14, so on an older Python pick an older release: <code>--version 2.19</code>
-on Python 3.11, and <code>--version 2.17</code> on Python 3.10. A constructed inventory needs 2.19 or later,
-so a server on 2.16, 2.17, or 2.18 refuses one and runs everything else
+<p>The oldest Python in the range is a hard floor, from the release's own <code>Requires-Python</code>. The newest
+is a soft ceiling: it is the newest Python the release's classifiers name, which trails every Python
+release. The install tries <code>python3</code> on PATH, then <code>python3.N</code> for each version in the range, newest
+first, and takes the first inside the range. Only when it finds none does it take a newer one, such
+as <code>python3</code> or <code>python3.15</code>, and it prints a warning that the release has not declared support for
+that Python yet. <code>--python</code> names an interpreter instead, and one newer than the range is used with
+the same warning. One older than the range is refused, and when nothing fits, the install stops
+before it builds an environment and says which range the release needs and which interpreters it
+found.</p>
+<p>The default release needs Python 3.12 or newer, so on an older Python pick an older release:
+<code>--version 2.19</code> on Python 3.11, and <code>--version 2.17</code> on Python 3.10. A constructed inventory needs
+2.19 or later, so a server on 2.16, 2.17, or 2.18 refuses one and runs everything else
 (<a href="/docs/inventories#constructed-inventories">Inventories</a>). The <code>python3</code> macOS ships is 3.9, which no
-pinned release supports, so install one there first with <code>brew install python@3.14</code>.
-Homebrew's plain <code>python</code> is now 3.15, which no pinned release supports yet. On Debian and Ubuntu the <code>venv</code>
-module is a separate package, such as <code>python3.12-venv</code>, and the install names the package when it
-is missing.</p>
+pinned release supports, so install one there first with <code>brew install python@3.14</code>.</p>
+<p>Homebrew's plain <code>python</code> is now 3.15. The install prefers a 3.12 to 3.14 when one is on PATH, and
+otherwise tries 3.15 with the warning. A package with compiled parts ships one wheel per Python, and
+the lock holds only the wheels published when it was written, so on a Python past the ceiling pip
+can find no wheel to install and the install stops, naming the Python to install instead. That is
+the case for 2.21.4 on 3.15, and ansible-core 2.21 itself does not start on 3.15 in any release up
+to 2.21.7, so install <code>python@3.14</code> there. On Debian
+and Ubuntu the <code>venv</code> module is a separate package, such as <code>python3.12-venv</code>, and the install names
+the package when it is missing.</p>
 <p>ansible-core does not run on Windows as a control node, so the install refuses there.</p>
 <h2 id="install">Install</h2>
 <pre><code>switchtender ansible install                  # the newest supported release, 2.21.4

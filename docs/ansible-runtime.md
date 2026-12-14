@@ -32,17 +32,30 @@ PyPI, a mirror named with `--index-url`, or a directory of wheels, as described 
 | 2.20.9 | 3.12 to 3.14 |
 | 2.21.4 | 3.12 to 3.14 |
 
-The install tries `python3` on PATH, then `python3.N` for each version in the range, newest first.
-`--python` names an interpreter instead. When none fits, the install stops before it builds an
-environment and says which range the release needs and which interpreters it found. The default
-release needs Python 3.12 to 3.14, so on an older Python pick an older release: `--version 2.19`
-on Python 3.11, and `--version 2.17` on Python 3.10. A constructed inventory needs 2.19 or later,
-so a server on 2.16, 2.17, or 2.18 refuses one and runs everything else
+The oldest Python in the range is a hard floor, from the release's own `Requires-Python`. The newest
+is a soft ceiling: it is the newest Python the release's classifiers name, which trails every Python
+release. The install tries `python3` on PATH, then `python3.N` for each version in the range, newest
+first, and takes the first inside the range. Only when it finds none does it take a newer one, such
+as `python3` or `python3.15`, and it prints a warning that the release has not declared support for
+that Python yet. `--python` names an interpreter instead, and one newer than the range is used with
+the same warning. One older than the range is refused, and when nothing fits, the install stops
+before it builds an environment and says which range the release needs and which interpreters it
+found.
+
+The default release needs Python 3.12 or newer, so on an older Python pick an older release:
+`--version 2.19` on Python 3.11, and `--version 2.17` on Python 3.10. A constructed inventory needs
+2.19 or later, so a server on 2.16, 2.17, or 2.18 refuses one and runs everything else
 ([Inventories](inventories.md#constructed-inventories)). The `python3` macOS ships is 3.9, which no
 pinned release supports, so install one there first with `brew install python@3.14`.
-Homebrew's plain `python` is now 3.15, which no pinned release supports yet. On Debian and Ubuntu the `venv`
-module is a separate package, such as `python3.12-venv`, and the install names the package when it
-is missing.
+
+Homebrew's plain `python` is now 3.15. The install prefers a 3.12 to 3.14 when one is on PATH, and
+otherwise tries 3.15 with the warning. A package with compiled parts ships one wheel per Python, and
+the lock holds only the wheels published when it was written, so on a Python past the ceiling pip
+can find no wheel to install and the install stops, naming the Python to install instead. That is
+the case for 2.21.4 on 3.15, and ansible-core 2.21 itself does not start on 3.15 in any release up
+to 2.21.7, so install `python@3.14` there. On Debian
+and Ubuntu the `venv` module is a separate package, such as `python3.12-venv`, and the install names
+the package when it is missing.
 
 ansible-core does not run on Windows as a control node, so the install refuses there.
 
