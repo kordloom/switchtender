@@ -33,6 +33,21 @@ type createProjectRequest struct {
 	// an update rather than un-owning the record, and leaves a create unowned. A present empty
 	// string is the explicit "move this out of its organization".
 	OrgID *string `json:"org_id,omitempty"`
+	// ApprovalMaxAgeHours is how many hours after an approval the first workflow step it releases may
+	// still start, zero for no limit. A pointer so an omitted field keeps the stored limit on an
+	// update, and leaves a create on the default.
+	ApprovalMaxAgeHours *int `json:"approval_max_age_hours,omitempty"`
+}
+
+// validate returns what is wrong with the request, or nil.
+func (req *createProjectRequest) validate() error {
+	if req.Name == "" || req.RepoURL == "" {
+		return errors.New("name and repo_url are required")
+	}
+	if err := project.ValidateApprovalMaxAge(req.ApprovalMaxAgeHours); err != nil {
+		return err
+	}
+	return project.ValidateRepoURL(req.RepoURL)
 }
 
 // listProjectsResponse wraps the project list.
@@ -55,11 +70,7 @@ func createProjectHandler(store project.Store, creds credential.Store, authz *au
 		if !decodeStrict(w, log, r.Body, &req) {
 			return
 		}
-		if req.Name == "" || req.RepoURL == "" {
-			respondError(w, log, http.StatusBadRequest, "name and repo_url are required")
-			return
-		}
-		if err := project.ValidateRepoURL(req.RepoURL); err != nil {
+		if err := req.validate(); err != nil {
 			respondError(w, log, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -87,7 +98,7 @@ func createProjectHandler(store project.Store, creds credential.Store, authz *au
 			Branch: req.Branch, CredentialID: req.CredentialID,
 			InstallDeps: req.InstallDeps == nil || *req.InstallDeps,
 			Image:       req.Image, PullCredentialID: req.PullCredentialID, OrgID: orgForCreate(req.OrgID),
-			CreatedAt: time.Now(),
+			ApprovalMaxAgeHours: req.ApprovalMaxAgeHours, CreatedAt: time.Now(),
 		}
 		if err := store.Save(r.Context(), p); err != nil {
 			log.Error("server: save project: " + err.Error())
@@ -110,11 +121,7 @@ func updateProjectHandler(store project.Store, creds credential.Store, authz *au
 		if !decodeStrict(w, log, r.Body, &req) {
 			return
 		}
-		if req.Name == "" || req.RepoURL == "" {
-			respondError(w, log, http.StatusBadRequest, "name and repo_url are required")
-			return
-		}
-		if err := project.ValidateRepoURL(req.RepoURL); err != nil {
+		if err := req.validate(); err != nil {
 			respondError(w, log, http.StatusBadRequest, err.Error())
 			return
 		}
@@ -133,7 +140,17 @@ func updateProjectHandler(store project.Store, creds credential.Store, authz *au
 		orgID := orgForCreate(req.OrgID)
 		placing := true
 		storedURL := ""
-		if existing, gerr := store.Get(r.Context(), id); gerr == nil {
+		ageLimit := req.ApprovalMaxAgeHours
+		existing, gerr := store.Get(r.Context(), id)
+		if gerr != nil && !errors.Is(gerr, project.ErrNotFound) {
+			log.Error("server: read project to update: " + gerr.Error())
+			respondError(w, log, http.StatusInternalServerError, "could not read project")
+			return
+		}
+		if gerr == nil {
+			if ageLimit == nil {
+				ageLimit = existing.ApprovalMaxAgeHours
+			}
 			orgID = orgForUpdate(req.OrgID, existing.OrgID)
 			placing = existing.OrgID != orgID
 			storedURL = existing.RepoURL
@@ -161,6 +178,7 @@ func updateProjectHandler(store project.Store, creds credential.Store, authz *au
 			Branch: req.Branch, CredentialID: req.CredentialID,
 			InstallDeps: req.InstallDeps == nil || *req.InstallDeps,
 			Image:       req.Image, PullCredentialID: req.PullCredentialID, OrgID: orgID,
+			ApprovalMaxAgeHours: ageLimit,
 		}
 		err := store.Update(r.Context(), p)
 		if errors.Is(err, project.ErrNotFound) {

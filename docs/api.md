@@ -58,7 +58,7 @@ Two more are enforced somewhere other than the request:
 | GET    | `/v1/runs/{id}/decisions`  | The run's decision records: each approval and denial a person made on it or on its approval steps, the reason given, its corrections, any redaction, for an agent-initiated run the separation-of-duties evaluation, and for a decision made from a pull request comment a `comment` object naming the forge, the comment, its author, the SHA-256 of its body, and the plan it approved. Admin, or the actor who asked for the run. |
 | POST   | `/v1/runs/{id}/decisions/{decision}/corrections` | Append a correction to a decision's reason, `{"text": "..."}`. A reason is never edited. Admin. |
 | POST   | `/v1/runs/{id}/decisions/{record}/redact` | Remove a reason's text and random value, `{"category": "personal_data"}` (or `secret`, `other`), recorded on the chain. Admin. |
-| GET    | `/v1/approvals`            | Workflow approval steps waiting for a decision: the workflow, the step and its description, the steps it waited behind, what each answer runs, when it times out, and the `state_digest` to decide against. Viewer role. |
+| GET    | `/v1/approvals`            | Workflow approval steps waiting for a decision: the workflow, the step and its description, the steps it waited behind, what each answer runs, when it times out, how long an approval lasts, and the `state_digest` to decide against. Viewer role. |
 | GET    | `/v1/attention`            | What is stopping work: one count per main blocker, worker lost, no worker available, approval needed, and blocked, and each item with its other conditions, how long it has been in its current blocker, who can act, and what happens next. `?blocker=` lists one blocker's items. See [What needs attention](#what-needs-attention). Viewer role. |
 | GET    | `/v1/runs/{id}/shards`     | Shard runs of a split.                                  |
 | GET    | `/v1/runs/{id}/steps`      | Step runs of a pipeline.                                |
@@ -418,6 +418,19 @@ The rule is asked at every place such a run is handed in or saved:
 A schedule and a webhook fire with nobody present to ask, which is why the rule is asked when they
 are saved. One an admin saved keeps firing. A single run that names a path, a split of a stored
 inventory, and a workflow step, which cannot split, are open to an operator as before.
+
+## Approval age limit
+
+A project takes `approval_max_age_hours`, how many hours after an approval the first workflow step it
+releases may still start. `POST` and `PUT` on `/v1/projects` accept a whole number from 0 through
+87600, where 0 sets no limit, and answer `400` for anything else. A project that never set it has a
+limit of 24 hours and is listed without the field. A `PUT` that leaves the field out keeps the stored
+limit.
+
+What an approver reads about a waiting workflow carries the limit in force as
+`approval_max_age_hours`: each step in `GET /v1/approvals`, the workflow's own `GET /v1/runs/{id}`,
+and `approval` in `GET /v1/attention`. It is absent when there is no limit. [How long an approval
+lasts](concepts.md#approval-steps-in-a-workflow) describes what the limit counts.
 
 ## Execution images
 

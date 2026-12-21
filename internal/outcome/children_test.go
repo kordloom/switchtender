@@ -3,8 +3,12 @@ package outcome_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/google/go-cmp/cmp"
 
 	"github.com/kordloom/switchtender/internal/outcome"
 	"github.com/kordloom/switchtender/internal/run"
@@ -112,5 +116,120 @@ func TestOutcomeRollsUpItsChildren(t *testing.T) {
 	}
 	if len(prec.Children) != 0 {
 		t.Errorf("an ordinary run gained children: %+v", prec.Children)
+	}
+}
+
+// TestAStepRecordsItsPinAndTheBranchTip pins the evidence a step of an approved workflow leaves: the
+// commit the approval covered beside the commit the branch held when the step ran. A step that
+// recorded no tip gains neither key, pinned or not, because a coordinator finished before tips were
+// recorded has to rebuild to the bytes the chain already committed for it.
+func TestAStepRecordsItsPinAndTheBranchTip(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		// Tip is the branch tip stored on the step.
+		Tip string
+		// WantPin is the pinned commit the outcome discloses.
+		WantPin string
+	}{{ // Test 0: A step that recorded a tip discloses both commits.
+		Tip: "def456", WantPin: "abc123",
+	}, { // Test 1: A pinned step stored before tips were recorded discloses neither.
+		Tip: "", WantPin: "",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			store := run.NewMemStore()
+			parent := &run.Run{ID: "run_parent", Kind: run.KindPipeline,
+				Status: run.StatusSucceeded, CreatedAt: time.Now()}
+			idx := 0
+			step := &run.Run{ID: "run_step", ParentID: &parent.ID, StepName: "deploy",
+				StepIndex: &idx, Status: run.StatusSucceeded, CreatedAt: time.Now(),
+				PinnedCommit: "abc123", BranchTip: test.Tip}
+			for _, r := range []*run.Run{parent, step} {
+				if err := store.Save(ctx, r); err != nil {
+					t.Fatalf("Save(%s) error = %v", r.ID, err)
+				}
+			}
+			body, err := outcome.Body(ctx, store, parent)
+			if err != nil {
+				t.Fatalf("Body() error = %v", err)
+			}
+			rec, err := outcome.Parse(body)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if len(rec.Children) != 1 {
+				t.Fatalf("children = %d, want 1: %s", len(rec.Children), body)
+			}
+			if c := rec.Children[0]; c.PinnedCommit != test.WantPin || c.BranchTip != test.Tip {
+				t.Errorf("pin, tip = %q, %q, want %q, %q", c.PinnedCommit, c.BranchTip, test.WantPin,
+					test.Tip)
+			}
+			if test.Tip == "" && (strings.Contains(string(body), "pinned_commit") ||
+				strings.Contains(string(body), "branch_tip")) {
+				t.Errorf("a step with no recorded tip gained a key: %s", body)
+			}
+		})
+	}
+}
+
+// TestAStepRecordsItsApprovalAge pins the evidence the approval age check leaves: when the approval
+// was given, when the step started, the limit, and the pinned commit, which a step refused before it
+// synced has no branch tip beside. A step that made no check gains no key.
+func TestAStepRecordsItsApprovalAge(t *testing.T) {
+	t.Parallel()
+	started := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	approved := started.Add(-25 * time.Hour)
+	tests := []struct {
+		// Age is the check stored on the step.
+		Age *run.ApprovalAge
+		// Want is what the outcome discloses.
+		Want *outcome.RecordApprovalAge
+		// WantPin is the pinned commit it discloses beside it.
+		WantPin string
+	}{{ // Test 0: The first step an approval released.
+		Age: &run.ApprovalAge{ApprovedAt: approved, LimitHours: 24},
+		Want: &outcome.RecordApprovalAge{ApprovedAt: approved, StartedAt: &started,
+			LimitHours: 24}, WantPin: "abc123",
+	}, { // Test 1: A step that made no check.
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			store := run.NewMemStore()
+			parent := &run.Run{ID: "run_parent", Kind: run.KindPipeline,
+				Status: run.StatusFailed, CreatedAt: started}
+			idx := 0
+			step := &run.Run{ID: "run_step", ParentID: &parent.ID, StepName: "deploy",
+				StepIndex: &idx, Status: run.StatusFailed, CreatedAt: started, StartedAt: &started,
+				PinnedCommit: "abc123", ApprovalAge: test.Age}
+			for _, r := range []*run.Run{parent, step} {
+				if err := store.Save(ctx, r); err != nil {
+					t.Fatalf("Save(%s) error = %v", r.ID, err)
+				}
+			}
+			body, err := outcome.Body(ctx, store, parent)
+			if err != nil {
+				t.Fatalf("Body() error = %v", err)
+			}
+			rec, err := outcome.Parse(body)
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if len(rec.Children) != 1 {
+				t.Fatalf("children = %d, want 1: %s", len(rec.Children), body)
+			}
+			if diff := cmp.Diff(test.Want, rec.Children[0].ApprovalAge); diff != "" {
+				t.Errorf("approval age mismatch (-want +got):\n%s", diff)
+			}
+			if got := rec.Children[0].PinnedCommit; got != test.WantPin {
+				t.Errorf("pinned commit = %q, want %q", got, test.WantPin)
+			}
+			if test.Age == nil && strings.Contains(string(body), "approval_age") {
+				t.Errorf("a step that made no check gained a key: %s", body)
+			}
+		})
 	}
 }

@@ -49,19 +49,35 @@ func TestCheckDefaultImage(t *testing.T) {
 	}
 }
 
-// TestServeRefusesDefaultImageWithoutContainers pins that serve runs the refusal
-// through the checks it calls before anything starts.
-func TestServeRefusesDefaultImageWithoutContainers(t *testing.T) {
+// TestServeWarnsOfDefaultImageWithoutContainers pins that serve starts with a fallback image and
+// container execution off, and says what that means. The image is pinned onto runs that a worker
+// then executes, so refusing to start took down a server that only hands work out.
+func TestServeWarnsOfDefaultImageWithoutContainers(t *testing.T) {
 	// Not parallel: the checks read package-level flag variables.
-	setBool(t, &serveAllowContainerEE, false)
-	setString(t, &serveDefaultImage, "ghcr.io/example/ee:1")
-	if err := checkServeChoices(); !errors.Is(err, ErrUsage) ||
-		!strings.Contains(err.Error(), "--default-image") {
-		t.Errorf("checkServeChoices() = %v, want ErrUsage naming --default-image", err)
-	}
-	setBool(t, &serveAllowContainerEE, true)
-	if err := checkServeChoices(); err != nil {
-		t.Errorf("checkServeChoices() with both flags = %v, want nil", err)
+	tests := []struct {
+		DefaultImage   string
+		AllowContainer bool
+		WantWarn       bool
+	}{{ // Test 0: A fallback image with containers off.
+		DefaultImage: "ghcr.io/example/ee:1", WantWarn: true,
+	}, { // Test 1: Both flags set.
+		DefaultImage: "ghcr.io/example/ee:1", AllowContainer: true,
+	}, { // Test 2: Neither flag set.
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			setBool(t, &serveAllowContainerEE, test.AllowContainer)
+			setString(t, &serveDefaultImage, test.DefaultImage)
+			if err := checkServeChoices(); err != nil {
+				t.Fatalf("checkServeChoices() = %v, want nil", err)
+			}
+			core, logs := observer.New(zap.DebugLevel)
+			warnServeExecution(zap.New(core))
+			got := logs.FilterMessage(defaultImageMessage).Len() == 1
+			if diff := cmp.Diff(test.WantWarn, got); diff != "" {
+				t.Errorf("warning mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

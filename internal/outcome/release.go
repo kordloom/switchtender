@@ -147,23 +147,44 @@ func ReleaseRoots(parent, child *run.Run, steps []*run.Run) []string {
 	if parent.DecisionID != "" {
 		roots = append(roots, parent.DecisionID)
 	}
-	graph := run.GraphSteps(parent.Steps)
-	if child.StepIndex == nil || *child.StepIndex < 0 || *child.StepIndex >= len(graph) {
-		return roots
-	}
-	latest := latestByIndex(parent.ID, steps)
-	upstream := upstreamOf(graph, *child.StepIndex)
-	for i, s := range graph {
-		if !upstream[i] || !s.IsApproval() {
-			continue
-		}
-		node, ok := latest[i]
-		if !ok || node.Kind != run.KindApproval || node.DecisionID == "" {
-			continue
-		}
+	for _, node := range DecidedAhead(parent, child, steps) {
 		roots = append(roots, node.DecisionID)
 	}
 	return roots
+}
+
+// DecidedAhead returns the latest record of each approval step of the workflow parent that child
+// waits behind, directly or through other steps over either kind of edge, and that a decision won,
+// in declaration order. steps are the workflow's step records as the store lists them.
+func DecidedAhead(parent, child *run.Run, steps []*run.Run) []*run.Run {
+	var decided []*run.Run
+	for _, node := range StepsAhead(parent, child, steps) {
+		if node.Kind == run.KindApproval && node.DecisionID != "" {
+			decided = append(decided, node)
+		}
+	}
+	return decided
+}
+
+// StepsAhead returns the latest record of each step of the workflow parent that child waits behind,
+// directly or through other steps over either kind of edge, in declaration order. A step with no
+// record is left out, and so is one whose record is not of the kind the graph declares.
+func StepsAhead(parent, child *run.Run, steps []*run.Run) []*run.Run {
+	graph := run.GraphSteps(parent.Steps)
+	if child.StepIndex == nil || *child.StepIndex < 0 || *child.StepIndex >= len(graph) {
+		return nil
+	}
+	var ahead []*run.Run
+	latest := latestByIndex(parent.ID, steps)
+	upstream := upstreamOf(graph, *child.StepIndex)
+	for i, s := range graph {
+		node, ok := latest[i]
+		if !upstream[i] || !ok || s.IsApproval() != (node.Kind == run.KindApproval) {
+			continue
+		}
+		ahead = append(ahead, node)
+	}
+	return ahead
 }
 
 // latestByIndex returns the latest record of each step of the workflow parentID among steps, by

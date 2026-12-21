@@ -278,6 +278,10 @@ func (p *RegoProgram) unlicensed(why string) *RegoProgram {
 	return &cp
 }
 
+// withheld reports whether p is what unlicensed returns: a hold standing in for a policy the license
+// does not cover, which reads nothing about the run it holds.
+func (p *RegoProgram) withheld() bool { return p.unavailable != "" }
+
 // regoProgramJSON is how a program travels: to a relay worker, which compiles it again, and to the
 // API, which shows what is in force.
 type regoProgramJSON struct {

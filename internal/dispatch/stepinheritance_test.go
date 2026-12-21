@@ -114,6 +114,8 @@ var stepFields = map[string]stepFieldRule{
 	"InventoryCheck": notOnAStep,
 	// What each step's own execution learns: the image digest it pulled and the hosts a dynamic
 	// source resolved to.
+	"BranchTip":     notOnAStep,
+	"ApprovalAge":   notOnAStep,
 	"ImageDigest":   notOnAStep,
 	"ResolvedHosts": notOnAStep,
 

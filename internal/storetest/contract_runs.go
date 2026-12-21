@@ -400,6 +400,9 @@ func testFinalizeRunning(t *testing.T, store run.Store) {
 		Warning: "this run recorded no per-host result", EndedAt: ended,
 		InventoryCheck: &run.InventoryCheck{AnsibleCore: "2.18.1", InputDigest: "sha256:aa",
 			ResolvedDigest: "sha256:bb"},
+		BranchTip: "beef001234567890beef001234567890beef0012",
+		ApprovalAge: &run.ApprovalAge{ApprovedAt: ended.Add(-3 * time.Hour).UTC(),
+			LimitHours: 24},
 	}
 
 	r := sampleRun("run_fin")
@@ -463,6 +466,12 @@ func testFinalizeRunning(t *testing.T, store run.Store) {
 	// grantable objects the run's own authorization is rebuilt from.
 	if got.CommitSHA != fin.CommitSHA {
 		t.Errorf("commit_sha = %q, want %q", got.CommitSHA, fin.CommitSHA)
+	}
+	if got.BranchTip != fin.BranchTip {
+		t.Errorf("branch_tip = %q, want %q", got.BranchTip, fin.BranchTip)
+	}
+	if diff := cmp.Diff(fin.ApprovalAge, got.ApprovalAge); diff != "" {
+		t.Errorf("approval_age mismatch (-want +got):\n%s", diff)
 	}
 	if got.PullCredentialID != fin.PullCredentialID {
 		t.Errorf("pull_credential_id = %q, want %q", got.PullCredentialID, fin.PullCredentialID)

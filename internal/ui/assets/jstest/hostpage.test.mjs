@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { loadParts } from "./loader.mjs";
+import { loadPage } from "./pages.mjs";
 
 // 08-auth-status.js carries the shared duration formatter that fmtSeconds delegates to, so the
 // host page cannot be evaluated without it. The shipped app.js concatenates every part.
@@ -97,5 +98,41 @@ test("the last run cell says a fire did not run, why, and links the last run tha
 		}
 		const link = cell.querySelector("a");
 		assert.equal(link ? link.getAttribute("href") : null, tc.WantHref, "test " + i);
+	}
+});
+
+// A Terraform check records its working directory as the host. The server serves a page for one named
+// /srv/tf/net or ./infra and refuses one with a ".." part, so linking that name led to an error.
+test("the drift and fleet tables link a host only when its page can be reached", async () => {
+	const hosts = [
+		{ In: "/srv/tf/net", WantHref: "/ui/hosts/%2Fsrv%2Ftf%2Fnet" }, // Test 0: An absolute folder.
+		{ In: "./infra", WantHref: "/ui/hosts/.%2Finfra" }, // Test 1: A relative folder.
+		{ In: "infra/", WantHref: "/ui/hosts/infra%2F" }, // Test 2: A trailing slash.
+		{ In: "web..1", WantHref: "/ui/hosts/web..1" }, // Test 3: Dots inside a name are not a part.
+		{ In: "../infra", WantHref: null }, // Test 4: A leading parent part.
+		{ In: "a/../b", WantHref: null }, // Test 5: A parent part inside.
+		{ In: ".", WantHref: null }, // Test 6: A browser rewrites a link to this one.
+		{ In: "/", WantHref: null }, // Test 7: No segment to route on.
+	];
+	const pages = [
+		{ page: "drift", route: "/v1/drift", load: (app) => app.loadDrift(),
+			row: (host) => ({ host, drifted_tasks: 0, checked_at: "2026-12-21T00:00:00Z", run_id: "run_a" }) },
+		{ page: "fleet", route: "/v1/fleet", load: (app) => app.loadFleet(),
+			row: (host) => ({ host, failures: 0, total: 1, last_outcome: "ok",
+				last_run: "2026-12-21T00:00:00Z" }) },
+	];
+	for (const p of pages) {
+		const { app, document } = loadPage(p.page, {
+			routes: { [p.route]: { hosts: hosts.map((h) => p.row(h.In)) } },
+		});
+		await p.load(app);
+		const rows = document.getElementById(p.page).querySelectorAll("tr");
+		assert.equal(rows.length, hosts.length, p.page + " rows");
+		for (const [i, tc] of hosts.entries()) {
+			const cell = rows[i].querySelector("td");
+			const link = cell.querySelector("a");
+			assert.equal(link ? link.getAttribute("href") : null, tc.WantHref, p.page + " test " + i);
+			assert.equal(cell.textContent, app.hostLabel(tc.In), p.page + " test " + i);
+		}
 	}
 });

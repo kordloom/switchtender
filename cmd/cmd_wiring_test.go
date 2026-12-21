@@ -514,11 +514,13 @@ func TestPrintOutcomeRendersWhatTheRunActuallyDid(t *testing.T) {
 		Record: outcome.Record{
 			RunID: "run_f", Status: "failed", ExitCode: &exit2, LogSHA256: "abc",
 			Children: []outcome.RecordChild{
-				{RunID: "run_f1", Name: "migrate", Status: "succeeded", ExitCode: &exit0},
+				{RunID: "run_f1", Name: "migrate", Status: "succeeded", ExitCode: &exit0,
+					PinnedCommit: "abc123", BranchTip: "def456"},
 				{RunID: "run_f2", Index: &shard, Status: "failed", ExitCode: &exit2, Attempt: 2},
 			},
 		},
-		WantLines: []string{"child migrate", "run run_f2", "shard 1", "attempt 2"},
+		WantLines: []string{"child migrate", "run run_f2", "shard 1", "attempt 2",
+			"pinned to abc123, branch at def456"},
 	}, { // Test 6: The commit and the spec digest name the content that actually ran.
 		Name: "pinned content",
 		Record: outcome.Record{

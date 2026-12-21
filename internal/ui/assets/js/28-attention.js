@@ -252,6 +252,9 @@ function attentionFacts(it) {
 	fact("Who can act", main.who_can_act);
 	const ap = main.approval;
 	if (ap) {
+		fact("Commit", branchGapText(ap.pinned_commit, ap.branch_gap,
+			ap.scope === "workflow_step" || it.kind === "workflow"));
+		fact("Approval lasts", approvalAgeText(ap.approval_max_age_hours));
 		fact("On approve", ap.on_approve);
 		fact("On deny", ap.on_deny);
 		if (ap.expires_at) fact("Times out", fmtTime(ap.expires_at));

@@ -159,3 +159,48 @@ func TestAScheduleNamingNoZoneReadsTheSameOnEveryServer(t *testing.T) {
 		})
 	}
 }
+
+// TestBothZoneDescriptorsFireAtTheSameTime pins that TZ= and CRON_TZ= name a zone the same way,
+// through a change of the clocks in each direction. Only the long form was stripped when the
+// expression was read again in UTC, so one written with the short form failed to parse and the
+// schedule stopped firing.
+func TestBothZoneDescriptorsFireAtTheSameTime(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		Expr  string
+		After time.Time
+		Want  []time.Time
+	}{{ // Test 0: Berlin goes forward on 2026-03-29, so 09:00 moves from 08:00 to 07:00 UTC.
+		Expr: "0 9 * * *", After: time.Date(2026, 3, 27, 12, 0, 0, 0, time.UTC),
+		Want: []time.Time{
+			time.Date(2026, 3, 28, 8, 0, 0, 0, time.UTC),
+			time.Date(2026, 3, 29, 7, 0, 0, 0, time.UTC),
+			time.Date(2026, 3, 30, 7, 0, 0, 0, time.UTC),
+		},
+	}, { // Test 1: Berlin goes back on 2026-10-25, so 02:30 comes round twice and fires once.
+		Expr: "30 2 * * *", After: time.Date(2026, 10, 24, 12, 0, 0, 0, time.UTC),
+		Want: []time.Time{
+			time.Date(2026, 10, 25, 0, 30, 0, 0, time.UTC),
+			time.Date(2026, 10, 26, 1, 30, 0, 0, time.UTC),
+		},
+	}}
+	for testNum, test := range tests {
+		for _, prefix := range []string{"TZ=", "CRON_TZ="} {
+			t.Run(fmt.Sprintf("test %d %s", testNum, prefix), func(t *testing.T) {
+				t.Parallel()
+				sc := &Schedule{Cron: prefix + "Europe/Berlin " + test.Expr}
+				at := test.After
+				for i, want := range test.Want {
+					next, err := sc.NextFire(at)
+					if err != nil {
+						t.Fatalf("NextFire(%v) error = %v", at, err)
+					}
+					if !next.Equal(want) {
+						t.Fatalf("fire %d = %v, want %v", i, next.UTC(), want)
+					}
+					at = next
+				}
+			})
+		}
+	}
+}

@@ -460,7 +460,11 @@ func nextCronFire(spec string, after time.Time, setting string) (time.Time, erro
 	if _, interval := sched.(cron.ConstantDelaySchedule); interval {
 		return sched.Next(after), nil
 	}
-	shadow, err := cron.ParseStandard(utcSpec(spec))
+	utc, err := utcSpec(spec)
+	if err != nil {
+		return time.Time{}, err
+	}
+	shadow, err := cron.ParseStandard(utc)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("%w: %w", ErrBadCron, err)
 	}
@@ -598,16 +602,14 @@ func checkInterval(expr string) error {
 }
 
 // utcSpec returns spec with its zone descriptor replaced by UTC, so the same expression can be read
-// as wall clocks with no transitions in them.
-func utcSpec(spec string) string {
-	trimmed := strings.TrimSpace(spec)
-	if rest, ok := strings.CutPrefix(trimmed, "CRON_TZ="); ok {
-		if _, expr, found := strings.Cut(rest, " "); found {
-			return "CRON_TZ=UTC " + strings.TrimSpace(expr)
-		}
-		return trimmed
+// as wall clocks with no transitions in them. Either descriptor is replaced, CRON_TZ= or TZ=, since
+// a second one left in place reads as a sixth field and the parser refuses the whole expression.
+func utcSpec(spec string) (string, error) {
+	expr, err := withoutZoneDescriptor(strings.TrimSpace(spec))
+	if err != nil {
+		return "", err
 	}
-	return "CRON_TZ=UTC " + trimmed
+	return "CRON_TZ=UTC " + expr, nil
 }
 
 // sameLocalMinute reports whether two instants fall in the same wall-clock minute of the same zone

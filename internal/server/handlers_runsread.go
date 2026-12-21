@@ -12,6 +12,7 @@ import (
 
 	"github.com/kordloom/switchtender/internal/dispatch"
 	"github.com/kordloom/switchtender/internal/event"
+	"github.com/kordloom/switchtender/internal/project"
 	"github.com/kordloom/switchtender/internal/review"
 	"github.com/kordloom/switchtender/internal/run"
 	"github.com/kordloom/switchtender/internal/schedule"
@@ -385,9 +386,11 @@ func listRunsHandlerWalk(store run.Store, authz *authorizer, log *zap.Logger,
 }
 
 // getRunHandler returns a single run by id. A pull request review plan also carries what its pull
-// request was last told, read from reports, so a forge failure being retried shows on the run.
+// request was last told, read from reports, so a forge failure being retried shows on the run, and a
+// run waiting for approval carries how far its branch has moved past the commit it is pinned to and,
+// for a workflow, how long the approval lasts.
 func getRunHandler(store run.Store, checkouts dispatch.CheckoutReader, authz *authorizer,
-	log *zap.Logger, reports review.Store) http.HandlerFunc {
+	log *zap.Logger, reports review.Store, facts approvalFactReader) http.HandlerFunc {
 	if store == nil {
 		panic("server: getRunHandler: Store required")
 	}
@@ -413,22 +416,33 @@ func getRunHandler(store run.Store, checkouts dispatch.CheckoutReader, authz *au
 		undo := run.AssessReversibilityFrom(got, ev)
 		got.Reversibility = &undo
 		state := pullRequestReport(r.Context(), reports, got, log)
-		if state == nil {
+		var told approvalFacts
+		if got.Status == run.StatusPendingApproval {
+			told = facts.read(r.Context(), got)[got.ID]
+		}
+		if state == nil && told == (approvalFacts{}) {
 			respondRun(w, r, log, http.StatusOK, got)
 			return
 		}
 		respondJSON(w, log, http.StatusOK, runDetail{Run: scrubbedRun(r.Context(), maskRun(got)),
-			PullRequestReport: state}, wantsPretty(r))
+			PullRequestReport: state, BranchGap: told.gap,
+			ApprovalMaxAgeHours: told.maxAgeHours}, wantsPretty(r))
 	}
 }
 
-// runDetail is one run as its detail endpoint answers it for a pull request review plan: the run,
-// and what its pull request was last told.
+// runDetail is one run as its detail endpoint answers it, with what is known about the run and is not
+// part of its record.
 type runDetail struct {
 	*run.Run
 	// PullRequestReport is what the plan's pull request was last told, and the forge failure a
 	// report is retrying, if any.
 	PullRequestReport *review.ReportState `json:"pull_request_report,omitempty"`
+	// BranchGap is how far the project's branch has moved past the commit the run is pinned to, set
+	// while the run waits for approval.
+	BranchGap *project.BranchGap `json:"branch_gap,omitempty"`
+	// ApprovalMaxAgeHours is how many hours after its approval a waiting workflow's first step may
+	// still start, absent for any other run and when the project sets no limit.
+	ApprovalMaxAgeHours int `json:"approval_max_age_hours,omitempty"`
 }
 
 // pullRequestReport returns what review plan rn's pull request was last told, or nil for a run

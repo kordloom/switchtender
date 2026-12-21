@@ -81,6 +81,10 @@ CREATE TABLE IF NOT EXISTS runs (
 	pinned_commit TEXT NOT NULL DEFAULT '',
 	-- Set when only the gate pinned the run, so a rerun drops the pin and is graded again.
 	pinned_by_gate INTEGER NOT NULL DEFAULT 0,
+	-- The commit the project's branch held when a step of an approved workflow synced, empty for any
+	-- other run.
+	branch_tip TEXT NOT NULL DEFAULT '',
+	approval_age TEXT NOT NULL DEFAULT '',
 	policy_set TEXT NOT NULL DEFAULT '',
 	actor_user_id TEXT NOT NULL DEFAULT '',
 	plan_destroys INTEGER,
@@ -394,6 +398,7 @@ CREATE TABLE IF NOT EXISTS projects (
 	image         TEXT NOT NULL DEFAULT '',
 	pull_credential_id TEXT NOT NULL DEFAULT '',
 	org_id        TEXT NOT NULL DEFAULT '',
+	approval_max_age_hours INTEGER,
 	created_at    TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS templates (
@@ -613,6 +618,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_span ON audit_entries(actor, method, seq);
 -- it. The index holds outcome entries only, so that question costs a lookup instead of a scan of
 -- the chain.
 CREATE INDEX IF NOT EXISTS idx_audit_outcome ON audit_entries(path) WHERE method = 'RUN';
+` + auditBeatIndexes + `
 CREATE TABLE IF NOT EXISTS policies (
 	id               TEXT PRIMARY KEY,
 	name             TEXT NOT NULL DEFAULT '',
@@ -1132,7 +1138,8 @@ func migrateRuns(db *sql.DB) error {
 		"dry_run_scans", "hold_note", "sealed_digests", "policy_notes", "inventory_check",
 		"initiator", "require_reason", "inventory_snapshot", "inventory_sealed", "resolved_hosts",
 		"plan_sha256", "plan_sealed", "image_digest", "decision_id", "decision_claim",
-		"drift_plan_sealed", "account", "spec_seal", "result_seal"} {
+		"drift_plan_sealed", "account", "spec_seal", "result_seal", "branch_tip",
+		"approval_age"} {
 		if _, err := db.Exec(
 			"ALTER TABLE runs ADD COLUMN " + column + " TEXT NOT NULL DEFAULT ''"); err != nil &&
 			!strings.Contains(err.Error(), "duplicate column name") {
@@ -1520,14 +1527,19 @@ func migratePolicies(db *sql.DB) error {
 	return nil
 }
 
-// migrateProjects adds the owning-organization column to a projects table created before object
-// tenancy. Empty is the unowned default, so a project made before this column stays global. Adding a
-// column that already exists is the ordinary case for a current database and is treated as success.
+// migrateProjects adds the columns a projects table created before them lacks: the owning
+// organization, empty for unowned, so a project made before it stays global, and the approval age
+// limit, null for the default one. Adding a column that already exists is the ordinary case for a
+// current database and is treated as success.
 func migrateProjects(db *sql.DB) error {
-	if _, err := db.Exec(
-		"ALTER TABLE projects ADD COLUMN org_id TEXT NOT NULL DEFAULT ''"); err != nil &&
-		!strings.Contains(err.Error(), "duplicate column name") {
-		return fmt.Errorf("migrate projects: %w", err)
+	for _, stmt := range []string{
+		"ALTER TABLE projects ADD COLUMN org_id TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE projects ADD COLUMN approval_max_age_hours INTEGER",
+	} {
+		if _, err := db.Exec(stmt); err != nil &&
+			!strings.Contains(err.Error(), "duplicate column name") {
+			return fmt.Errorf("migrate projects: %w", err)
+		}
 	}
 	return nil
 }

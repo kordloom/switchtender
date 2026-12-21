@@ -223,6 +223,8 @@ func TestUTCSpecRewritesTheZoneDescriptor(t *testing.T) {
 		Spec string
 		// WantSpec is the expression read in a zone with no transitions.
 		WantSpec string
+		// Want is the error utcSpec returns.
+		Want error
 	}{
 		{Spec: "0 2 * * *", WantSpec: "CRON_TZ=UTC 0 2 * * *"},    // Test 0: No descriptor at all.
 		{Spec: "  0 2 * * * ", WantSpec: "CRON_TZ=UTC 0 2 * * *"}, // Test 1: Whitespace is trimmed.
@@ -238,15 +240,24 @@ func TestUTCSpecRewritesTheZoneDescriptor(t *testing.T) {
 		{ // Test 5: Extra spaces after the zone are collapsed.
 			Spec: "CRON_TZ=Asia/Tokyo    0 2 * * *", WantSpec: "CRON_TZ=UTC 0 2 * * *",
 		},
-		{ // Test 6: A bare descriptor with nothing after it is left alone rather than rewritten into
-			// something the parser would read differently.
-			Spec: "CRON_TZ=Asia/Tokyo", WantSpec: "CRON_TZ=Asia/Tokyo",
+		{ // Test 6: A bare descriptor with nothing after it names no cadence and is refused.
+			Spec: "CRON_TZ=Asia/Tokyo", Want: ErrBadCron,
+		},
+		{ // Test 7: The short descriptor is replaced as the long one is.
+			Spec: "TZ=America/Chicago 0 2 * * *", WantSpec: "CRON_TZ=UTC 0 2 * * *",
+		},
+		{ // Test 8: A bare short descriptor is refused too.
+			Spec: "TZ=Asia/Tokyo", Want: ErrBadCron,
 		},
 	}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			if got := utcSpec(test.Spec); got != test.WantSpec {
+			got, err := utcSpec(test.Spec)
+			if !errors.Is(err, test.Want) {
+				t.Fatalf("utcSpec(%q) error = %v, want %v", test.Spec, err, test.Want)
+			}
+			if got != test.WantSpec {
 				t.Errorf("utcSpec(%q) = %q, want %q", test.Spec, got, test.WantSpec)
 			}
 		})

@@ -603,7 +603,9 @@ The approval binds the workflow as it was submitted: every step as written, with
 command or playbook, its inventory, whether it is a dry run, and what it depends on, along with the
 workflow's variables, the digests of its secret answers, its credentials, its image, and the
 inventory snapshot it was submitted with. A held workflow comes from a project and is pinned to the
-commit its branch pointed at when it was held, and every step runs that commit. One whose Ansible
+commit its branch pointed at when it was held, and every step runs that commit. Its first step has
+to start within the project's limit of the approval, as
+[an approval step's does](#approval-steps-in-a-workflow). One whose Ansible
 or Terraform step names a file by a path on the server is refused. It does not bind
 what a step works out when it runs: a Terraform or OpenTofu apply step plans and applies when the
 step runs, so the person who approves the workflow never sees that plan. To approve an exact plan,
@@ -648,6 +650,18 @@ The answer decides which path runs, matching AWX's approval node:
 - An approval step cannot be marked continue on failure, since that would run its approve path
   after a denial. A step cannot both depend on an approval step and handle its denial.
 - A plain sequence of steps with an approval step in it waits at the step and continues in order.
+
+**How long an approval lasts.** The first step an approval releases has to start within the project's
+limit of the approval, 24 hours unless the project sets `approval_max_age_hours`. Zero sets no
+limit. Time in the queue counts, and the wait before the decision does not, so a workflow submitted
+on Friday and approved on Monday runs on Monday. A step that starts too late fails and says how old
+the approval was. Once a step has started in time the approval is used, and the steps behind it run
+however long the workflow takes. The deny path has no limit. The workflow's outcome record keeps
+when the approval was given, when the step started, the limit, and the pinned commit.
+
+When a step waits on two approvals, the later one is timed. An approval given while a longer step
+still runs is not used until that step ends, so it can expire in the meantime. Put the approval step
+after the long step, or raise the project's limit.
 
 **Who is told.** A workflow reaching an approval step notifies with its own event,
 `workflow.step_awaiting_approval`, distinct from a whole run held for approval. It reaches the same

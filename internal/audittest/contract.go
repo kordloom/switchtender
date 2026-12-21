@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -1537,5 +1538,98 @@ func testAppendPinsBehindClock(t *testing.T, store audit.Store) {
 	}
 	if last := entries[len(entries)-1]; !last.At.Equal(base.Add(time.Minute)) {
 		t.Fatalf("a chosen time ahead of the head was altered to %s", last.At)
+	}
+}
+
+// ForgedBeatPaths are paths close to a beat's that no beat has. An entry wearing the span actor and
+// method with one of these is somebody's forgery, so every view of the trail has to show it.
+var ForgedBeatPaths = []string{
+	"/span/09?count=0&cadence_s=60",                  // A leading zero on the beat.
+	"/span/9?count=00&cadence_s=60",                  // A leading zero on the count.
+	"/span/9?count=0&cadence_s=060",                  // A leading zero on the cadence.
+	"/span/0?count=0&cadence_s=60",                   // No beat is numbered zero.
+	"/span/9?count=0&cadence_s=0",                    // A zero cadence.
+	"/span/9?count=0&cadence_s=60 ",                  // Text after the cadence.
+	"/span/9?count=0&cadence_s=60\n",                 // A line break after it.
+	"/span/9?count=0&cadence_s=60&note=x",            // Another parameter after it.
+	"/span/9?count=0&cadence_s=60/span/9?count=0",    // More of the same after it.
+	" /span/9?count=0&cadence_s=60",                  // Text before the path.
+	"/SPAN/9?count=0&cadence_s=60",                   // Another case.
+	"/span/9?COUNT=0&cadence_s=60",                   // Another case in a parameter.
+	"/span/?count=0&cadence_s=60",                    // No beat.
+	"/span/9?count=&cadence_s=60",                    // No count.
+	"/span/9?count=0&cadence_s=",                     // No cadence.
+	"/span/9?count=0",                                // No cadence parameter.
+	"/span/-9?count=0&cadence_s=60",                  // A sign.
+	"/span/+9?count=0&cadence_s=60",                  // A sign that changes nothing.
+	"/span/9?count=-1&cadence_s=60",                  // A count below zero.
+	"/span/9 ?count=0&cadence_s=60",                  // A space inside.
+	"/span/٩?count=0&cadence_s=60",                   // A digit outside ASCII.
+	"/span/9999999999999999999?count=0&cadence_s=60", // A 19-digit beat no integer holds.
+	"/span/9?count=9999999999999999999&cadence_s=60", // A 19-digit count no integer holds.
+	"/span/9?count=0&cadence_s=9999999999999999999",  // A 19-digit cadence no integer holds.
+}
+
+// BeatPageReads checks what the trail's default page costs on an install whose chain is nearly all
+// beats: every forged beat is on the page, and the store reads the forgeries and not the beats. The
+// read of marked entries had no bound, so each view of the page loaded every beat ever written.
+// reads returns how many marked rows the store reads to find up to limit that are not beats.
+func BeatPageReads(t *testing.T, store audit.Store, reads func(ctx context.Context, limit int) (int, error)) {
+	t.Helper()
+	ctx := context.Background()
+	const beats = 400
+	at := time.Date(2026, 7, 6, 0, 0, 0, 0, time.UTC)
+	step := func() time.Time {
+		at = at.Add(time.Second)
+		return at
+	}
+	var want []string
+	for i := range beats {
+		if _, err := store.AppendSpanBeat(ctx, step(), 1); err != nil {
+			t.Fatalf("AppendSpanBeat() error = %v", err)
+		}
+		if i%(beats/len(ForgedBeatPaths)) != 0 || len(want) == len(ForgedBeatPaths) {
+			continue
+		}
+		path := ForgedBeatPaths[len(want)]
+		if err := store.Append(ctx, &audit.Entry{ID: audit.NewID(), At: step(),
+			Actor: audit.SpanActor, Method: audit.SpanMethod, Path: path}); err != nil {
+			t.Fatalf("Append(%q) error = %v", path, err)
+		}
+		want = append(want, path)
+	}
+	if len(want) != len(ForgedBeatPaths) {
+		t.Fatalf("appended %d of %d forged beats", len(want), len(ForgedBeatPaths))
+	}
+	if err := store.Append(ctx, &audit.Entry{ID: audit.NewID(), At: step(), Actor: "root",
+		Method: "POST", Path: "/runs"}); err != nil {
+		t.Fatalf("Append() error = %v", err)
+	}
+	want = append(want, "/runs")
+	slices.Reverse(want)
+
+	page, err := store.ListWithoutBeats(ctx, 1000)
+	if err != nil {
+		t.Fatalf("ListWithoutBeats() error = %v", err)
+	}
+	got := make([]string, 0, len(page))
+	for _, e := range page {
+		got = append(got, e.Path)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("page mismatch (-want +got):\n%s", diff)
+	}
+	for _, test := range []struct{ Limit, WantReads int }{
+		{Limit: 1000, WantReads: len(ForgedBeatPaths)}, // Test 0: The forgeries and no beat.
+		{Limit: 5, WantReads: 5},                       // Test 1: No more than the page can show.
+	} {
+		n, err := reads(ctx, test.Limit)
+		if err != nil {
+			t.Fatalf("read marked entries: %v", err)
+		}
+		if n != test.WantReads {
+			t.Errorf("limit %d read %d marked rows of a chain with %d beats, want %d", test.Limit, n,
+				beats, test.WantReads)
+		}
 	}
 }

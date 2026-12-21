@@ -177,6 +177,12 @@ type Finalization struct {
 	// ResolvedHosts are the hosts a dynamic inventory source resolved to while the run executed. The
 	// outcome commits to them, so they land with the terminal status or not at all.
 	ResolvedHosts []string
+	// BranchTip is the commit the project's branch held when a step of an approved workflow synced.
+	// The workflow's outcome commits to it, so it lands with the terminal status or not at all.
+	BranchTip string
+	// ApprovalAge is the approval age check the step made as it started, nil when it made none. The
+	// workflow's outcome commits to it, so it lands with the terminal status or not at all.
+	ApprovalAge *ApprovalAge
 	// ResultSeal is the process's keyed seal over how the run ended, written with the terminal
 	// status so a finished row never carries a status its seal does not cover. Empty when the
 	// process holds no key.

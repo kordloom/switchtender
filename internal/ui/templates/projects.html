@@ -52,6 +52,10 @@
 				<label class="field-label">Registry credential
 					<select id="project-pull-credential" class="input"><option value="">None</option></select>
 				</label>
+				<label class="field-label field-span">Approval age limit, hours
+					<input id="project-approval-age" class="input" type="number" min="0" max="87600" step="1" value="24" required>
+					<span class="field-hint">A workflow step waiting on an approval has to start within this many hours of it. Zero sets no limit.</span>
+				</label>
 				<div class="launch-actions">
 					<button type="submit" class="button primary">Save</button>
 					<span id="project-status" class="muted"></span>

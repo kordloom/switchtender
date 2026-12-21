@@ -4,12 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/kordloom/switchtender/internal/policy"
+	"github.com/kordloom/switchtender/internal/project"
 	"github.com/kordloom/switchtender/internal/roundhouse"
 	"github.com/kordloom/switchtender/internal/run"
 )
@@ -18,24 +24,24 @@ import (
 // playbook. The gate fetched the branch to grade it and threw the commit away, so the run was saved
 // unpinned and the claim synced the branch again: a push landing in between ran code no rule read,
 // here a role that forces real work under check mode past a rule that excludes only change-free dry
-// runs. A run no rule grades by content is not pinned and still runs whatever the branch holds.
+// runs. Pinned, it was then refused after any push at all. It now runs the commit that was graded. A
+// run no rule grades by content is not pinned and still runs whatever the branch holds.
 func TestAGradedRunExecutesTheCommitItWasGradedOn(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		Rules      func(t *testing.T) policy.Store
 		Submit     submitter
 		WantPinned bool
-		Want       error
-	}{{ // Test 0: A change-free dry run graded under a dry-run exclusion is refused once moved.
-		Rules: excludeDryRuns, Submit: submitSingle, WantPinned: true, Want: ErrCommitMoved,
+	}{{ // Test 0: A change-free dry run graded under a dry-run exclusion runs what was graded.
+		Rules: excludeDryRuns, Submit: submitSingle, WantPinned: true,
 	}, { // Test 1: The same, for a workflow whose step runs the playbook.
-		Rules: excludeDryRuns, Submit: submitWorkflow, WantPinned: true, Want: ErrCommitMoved,
+		Rules: excludeDryRuns, Submit: submitWorkflow, WantPinned: true,
 	}, { // Test 2: A run under no rule that reads what it executes follows the branch.
 		Rules:  func(t *testing.T) policy.Store { t.Helper(); return ruleStore(t) },
-		Submit: submitSingle, WantPinned: false, Want: nil,
+		Submit: submitSingle, WantPinned: false,
 	}, { // Test 3: The same, for a workflow.
 		Rules:  func(t *testing.T) policy.Store { t.Helper(); return ruleStore(t) },
-		Submit: submitWorkflow, WantPinned: false, Want: nil,
+		Submit: submitWorkflow, WantPinned: false,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -73,13 +79,195 @@ func TestAGradedRunExecutesTheCommitItWasGradedOn(t *testing.T) {
 			spec := roundhouse.Spec{Playbook: unit.Playbook}
 			cleanup, err := f.D.resolveProject(ctx, unit, &spec)
 			defer cleanup()
+			if err != nil {
+				t.Fatalf("resolveProject() error = %v", err)
+			}
+			wantSHA, wantRole := moved, forcedRole
+			if test.WantPinned {
+				wantSHA, wantRole = graded, restartRole
+			}
+			if unit.CommitSHA != wantSHA {
+				t.Errorf("CommitSHA = %q, want %q", unit.CommitSHA, wantSHA)
+			}
+			checkRole(t, spec, wantRole)
+		})
+	}
+}
+
+// checkRole fails the test unless the checkout spec executes in holds the web role as role has it.
+func checkRole(t *testing.T, spec roundhouse.Spec, role map[string]string) {
+	t.Helper()
+	const file = "roles/web/tasks/main.yml"
+	got, err := os.ReadFile(filepath.Join(spec.Dir, filepath.FromSlash(file)))
+	if err != nil {
+		t.Fatalf("read the role on disk: %v", err)
+	}
+	if diff := cmp.Diff(role[file], string(got)); diff != "" {
+		t.Errorf("role on disk mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// secondWorker returns a dispatcher over f's project with a cache of its own, the way another worker
+// that never fetched the project before claims its runs.
+func secondWorker(t *testing.T, f regradeFixture) *Dispatcher {
+	t.Helper()
+	syncer, err := project.NewSyncer(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewSyncer() error = %v", err)
+	}
+	projects := project.NewMemStore()
+	if err := projects.Save(context.Background(), f.Project); err != nil {
+		t.Fatalf("Save(project) error = %v", err)
+	}
+	d := New(run.NewMemStore(), &countingRunnerLister{}, zap.NewNop(), WithProjects(projects, syncer),
+		WithNoJanitor())
+	t.Cleanup(d.Close)
+	return d
+}
+
+// TestAGradedCommitThatLeftTheBranchIsRefused covers a force push that drops the graded commit,
+// which is often how bad code is taken off a branch. The worker that graded the run still holds the
+// commit and another never had it, and both refuse. A run a person approved is refused as soon as
+// the branch moves at all, and says who judged it.
+func TestAGradedCommitThatLeftTheBranchIsRefused(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		// Dropped is whether the push takes the graded commit off the branch.
+		Dropped bool
+		// Approved marks the pin as one an approval binds.
+		Approved bool
+		// Fresh claims the run on a worker with an empty cache.
+		Fresh bool
+		// WantSays is text the refusal holds.
+		WantSays string
+		Want     error
+	}{{ // Test 0: Dropped, on the worker that still holds a copy of the commit.
+		Dropped: true, Want: ErrGradedCommitGone,
+		WantSays: "no longer on the project's branch: submit it again to grade the current commit",
+	}, { // Test 1: Dropped, on a worker that never fetched it.
+		Dropped: true, Fresh: true, Want: ErrGradedCommitGone,
+		WantSays: "no longer on the project's branch: submit it again to grade the current commit",
+	}, { // Test 2: Still on the branch, on a worker that never fetched it.
+		Fresh: true,
+	}, { // Test 3: An approved run whose branch only moved on.
+		Approved: true, Want: ErrCommitMoved, WantSays: "approved against commit",
+	}, { // Test 4: An approved run whose commit was dropped.
+		Approved: true, Dropped: true, Want: ErrCommitMoved, WantSays: "approved against commit",
+	}}
+	for testNum, test := range tests {
+		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			f := newRegradeFixture(t, restartProject, excludeDryRuns(t), nil)
+			commitTree(t, f.Repo, readmeOnly)
+			graded := gitHead(t, f.Repo)
+			r, err := submitSingle(ctx, f.D, f.Project.ID, run.WithActor("alice"), run.WithDryRun(true))
+			if err != nil {
+				t.Fatalf("submit error = %v", err)
+			}
+			if r.PinnedCommit != graded || !r.PinnedByGate {
+				t.Fatalf("pin = %q (by gate %v), want %q set by the gate", r.PinnedCommit,
+					r.PinnedByGate, graded)
+			}
+			r.PinnedByGate = !test.Approved
+			if test.Dropped {
+				gitIn(t, f.Repo, "reset", "--hard", "HEAD~1")
+			}
+			commitTree(t, f.Repo, forcedRole)
+
+			d := f.D
+			if test.Fresh {
+				d = secondWorker(t, f)
+			}
+			spec := roundhouse.Spec{Playbook: r.Playbook}
+			cleanup, err := d.resolveProject(ctx, r, &spec)
+			defer cleanup()
 			if !errors.Is(err, test.Want) {
 				t.Fatalf("resolveProject() error = %v, want %v", err, test.Want)
 			}
-			if test.Want == nil && unit.CommitSHA != moved {
-				t.Errorf("CommitSHA = %q, want the branch head %q", unit.CommitSHA, moved)
+			if test.Want == nil {
+				if r.CommitSHA != graded {
+					t.Errorf("CommitSHA = %q, want the graded commit %q", r.CommitSHA, graded)
+				}
+				checkRole(t, spec, restartRole)
+				return
+			}
+			for _, want := range []string{graded, test.WantSays} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not say %q", err, want)
+				}
 			}
 		})
+	}
+}
+
+// TestALaterStepRunsTheGradedCommit covers a workflow whose branch moves between its steps. Every
+// step takes the workflow's pin, so the second ran nothing after a push during the first.
+func TestALaterStepRunsTheGradedCommit(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newRegradeFixture(t, restartProject, excludeDryRuns(t), nil)
+	graded := gitHead(t, f.Repo)
+	step := run.PipelineStep{Name: "one", Tool: run.ToolAnsible, Playbook: "site.yml"}
+	later := step
+	later.Name = "two"
+	flow, err := f.D.SubmitPipeline(ctx, "release", "hosts.ini", []run.PipelineStep{step, later},
+		run.WithProject(f.Project.ID), run.WithActor("alice"), run.WithDryRun(true))
+	if err != nil {
+		t.Fatalf("SubmitPipeline() error = %v", err)
+	}
+	for i := range flow.Steps {
+		child := stepRun(flow, flow.Steps[i], i, 0, nil)
+		spec := roundhouse.Spec{Playbook: child.Playbook}
+		cleanup, err := f.D.resolveProject(ctx, child, &spec)
+		defer cleanup()
+		if err != nil {
+			t.Fatalf("step %d resolveProject() error = %v", i, err)
+		}
+		if child.CommitSHA != graded {
+			t.Errorf("step %d CommitSHA = %q, want the graded commit %q", i, child.CommitSHA, graded)
+		}
+		checkRole(t, spec, restartRole)
+		commitTree(t, f.Repo, map[string]string{
+			"roles/web/tasks/main.yml": forcedRole["roles/web/tasks/main.yml"] + fmt.Sprintf("# %d\n", i),
+		})
+	}
+}
+
+// TestRunningBehindTheBranchIsLogged pins the one line that says a run executed a commit the branch
+// has moved past, and that a run at the tip says nothing.
+func TestRunningBehindTheBranchIsLogged(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	f := newRegradeFixture(t, restartProject, nil, nil)
+	graded := gitHead(t, f.Repo)
+	core, logs := observer.New(zap.InfoLevel)
+	d := secondWorker(t, f)
+	d.log = zap.New(core)
+	resolve := func() {
+		t.Helper()
+		r := &run.Run{ID: "run_behind", Playbook: "site.yml", ProjectID: f.Project.ID,
+			PinnedCommit: graded, PinnedByGate: true}
+		spec := roundhouse.Spec{Playbook: r.Playbook}
+		cleanup, err := d.resolveProject(ctx, r, &spec)
+		defer cleanup()
+		if err != nil {
+			t.Fatalf("resolveProject() error = %v", err)
+		}
+	}
+	resolve()
+	if n := logs.FilterMessageSnippet("branch moved").Len(); n != 0 {
+		t.Errorf("a run at the tip logged %d lines saying the branch moved", n)
+	}
+	commitTree(t, f.Repo, readmeOnly)
+	resolve()
+	lines := logs.FilterMessageSnippet("branch moved").All()
+	if len(lines) != 1 {
+		t.Fatalf("a run behind the tip logged %d lines, want 1", len(lines))
+	}
+	want := map[string]any{"run_id": "run_behind", "commit": graded, "tip": gitHead(t, f.Repo)}
+	if diff := cmp.Diff(want, lines[0].ContextMap()); diff != "" {
+		t.Errorf("log fields mismatch (-want +got):\n%s", diff)
 	}
 }
 

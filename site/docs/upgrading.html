@@ -324,6 +324,14 @@ release does not read the list, so the signature it checks does not match, and t
 Community with a line saying the license did not verify. A license without add-ons is signed over
 the same bytes as before and verifies on every release. Upgrade before you install a license that
 carries add-ons.</p>
+<h2 id="a-workflow-approval-lasts-24-hours">A workflow approval lasts 24 hours</h2>
+<p>The first step an approval step releases now has to start within 24 hours of the approval. Every
+existing project gets that limit when it upgrades, and a step that starts later fails, saying how old
+the approval was. The wait before the decision does not count, so a workflow approved after a weekend
+still runs. Time in the queue does, and so does time spent waiting for another step to finish.</p>
+<p>What to do: nothing, unless approved work waits longer than a day to start. Then raise the project's
+approval age limit on the Projects page, or send <code>approval_max_age_hours</code> to the API, where 0 sets no
+limit. <a href="/docs/api#approval-age-limit">Approval age limit</a> has the field.</p>
 <h2 id="smaller-changes">Smaller changes</h2>
 <ul>
 <li>An Ansible run whose inventory the native engine resolved is checked against the executor's own

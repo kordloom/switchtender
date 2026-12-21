@@ -79,6 +79,11 @@ var (
 	// ErrIncompleteSplit is returned when a shard retry targets a split that stored fewer shards than
 	// it counts, so no retry can tell which hosts never had one.
 	ErrIncompleteSplit = errors.New("split is missing shards")
+	// ErrSplitMoved is returned when a shard retry would wait for an approval while the project no
+	// longer holds the commit the split ran. The retry keeps that commit, and the claim refuses an
+	// approved run once the branch holds another, so a person would be asked to approve a run that
+	// could never execute.
+	ErrSplitMoved = errors.New("the project moved since the split ran")
 	// ErrNoFailedHosts is returned when a failed-host relaunch finds no host that failed.
 	ErrNoFailedHosts = errors.New("no failed hosts")
 	// ErrNoHostSummary is returned when a relaunch targets a run that recorded no per-host results,
@@ -112,6 +117,20 @@ var ErrPolicyUnavailable = errors.New("approval policies unavailable")
 // ErrCommitMoved is returned when a run pinned to a commit finds the project on a different one. It
 // is the plan gate's guarantee that the code an approver read is the code that runs.
 var ErrCommitMoved = errors.New("the project moved to a different commit since this run was approved")
+
+// ErrGradedCommitGone is returned when a run the rules graded by content finds the commit they
+// graded no longer on its project's branch. Nobody approved such a run, so it does not say so.
+var ErrGradedCommitGone = errors.New("the graded commit has left the project's branch")
+
+// ErrApprovedCommitGone is returned when a step of an approved workflow finds the commit the workflow
+// is pinned to no longer on the project's branch. The refusal names the branch after it.
+var ErrApprovedCommitGone = errors.New("approved commit is no longer on")
+
+// ErrApprovalTime is returned when a step of an approved workflow cannot be told how old its approval
+// is, because the workflow's records or the decision's own entry could not be read. The step does not
+// run, since nothing says the approval is still within the project's limit.
+var ErrApprovalTime = errors.New("could not tell when this workflow was approved, so the approval's " +
+	"age is unknown; start the workflow again")
 
 // ErrSelfApproval is returned when the person who asked for a run tries to approve it and the rule
 // that held it requires a different approver. It is separation of duties: a gate the requester can

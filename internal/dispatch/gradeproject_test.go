@@ -292,8 +292,8 @@ func TestOnlyARuleThatReadsThePlaybookFetches(t *testing.T) {
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
 			t.Parallel()
-			if got := readsPlaybook(test.Rules, test.Run); got != test.Want {
-				t.Errorf("readsPlaybook() = %v, want %v", got, test.Want)
+			if got := policy.ReadsSource(test.Rules, test.Run); got != test.Want {
+				t.Errorf("ReadsSource() = %v, want %v", got, test.Want)
 			}
 		})
 	}

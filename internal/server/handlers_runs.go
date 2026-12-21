@@ -484,8 +484,9 @@ func retryRunHandler(store run.Store, retrier Retrier, authz *authorizer, log *z
 		case errors.Is(err, dispatch.ErrNoFailedShards):
 			respondError(w, log, http.StatusConflict, "no failed shards to retry")
 			return
-		case errors.Is(err, dispatch.ErrIncompleteSplit):
-			// The error names how many shards exist and what to do instead, which is the answer.
+		case errors.Is(err, dispatch.ErrIncompleteSplit), errors.Is(err, dispatch.ErrSplitMoved):
+			// The error names what the split ran or how much of it was stored, and what to do
+			// instead, which is the answer.
 			respondError(w, log, http.StatusConflict, err.Error())
 			return
 		case errors.Is(err, credential.ErrNoSecret), errors.Is(err, credential.ErrUnreadable):

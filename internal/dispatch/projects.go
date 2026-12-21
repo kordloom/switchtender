@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.uber.org/zap"
@@ -66,12 +67,25 @@ func (d *Dispatcher) resolveProject(ctx context.Context, r *run.Run, spec *round
 
 	// A run naming a ref executes the commit that ref holds rather than the branch tip. That is how a
 	// review plan runs a pull request's head, which sits on no branch the project tracks. The pin it
-	// always carries is enforced below exactly as for any pinned run.
+	// always carries is enforced below exactly as for any pinned run. A run pinned only by the rules
+	// executes the commit they graded, wherever the branch has moved to since, and a step of an
+	// approved workflow executes the commit the workflow was approved at in the same way.
 	var wt *project.Worktree
-	if r.GitRef != "" {
+	switch {
+	case r.GitRef != "":
 		wt, err = d.syncer.SyncRef(p, sshKey, r.GitRef)
-	} else {
+	case r.PinnedByGate && r.PinnedCommit != "":
+		wt, err = d.syncGraded(p, sshKey, r)
+	case r.StepIndex != nil && r.PinnedCommit != "":
+		if err = d.checkApprovalAge(ctx, p, r); err != nil {
+			return cleanup, err
+		}
+		wt, err = d.syncApprovedStep(p, sshKey, r)
+	default:
 		wt, err = d.syncer.Sync(p, sshKey)
+	}
+	if errors.Is(err, ErrGradedCommitGone) || errors.Is(err, ErrApprovedCommitGone) {
+		return cleanup, err
 	}
 	if err != nil {
 		return cleanup, fmt.Errorf("sync project %s: %w", p.Name, err)
@@ -112,6 +126,50 @@ func (d *Dispatcher) resolveProject(ctx context.Context, r *run.Run, spec *round
 	// when the run was submitted, so the image an approval covers is the image the run executes in,
 	// and a project whose image changed since cannot move an approved run into another container.
 	return cleanup, nil
+}
+
+// syncGraded checks out the commit the rules graded r at, which the branch may since have moved
+// past. A commit that has left the branch is refused, since a force push is often how bad code is
+// removed.
+func (d *Dispatcher) syncGraded(p *project.Project, sshKey string, r *run.Run) (*project.Worktree, error) {
+	wt, tip, err := d.syncer.SyncCommit(p, sshKey, r.PinnedCommit)
+	if errors.Is(err, project.ErrCommitNotOnBranch) {
+		return nil, fmt.Errorf("%w: the rules graded this run at commit %s, which is no longer on the "+
+			"project's branch: submit it again to grade the current commit", ErrGradedCommitGone,
+			r.PinnedCommit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tip != wt.SHA {
+		d.log.Info("dispatch: branch moved since the run was graded: executing the graded commit",
+			zap.String("run_id", r.ID), zap.String("commit", wt.SHA), zap.String("tip", tip))
+	}
+	return wt, nil
+}
+
+// syncApprovedStep checks out the commit the workflow step r belongs to is pinned to, which is the one
+// its approval covers, and stamps the commit the branch holds now beside it. The branch may have moved
+// while the approval waited, and the newer code is what nobody approved, so the step runs the pinned
+// commit. A commit that has left the branch is refused, for the reason syncGraded refuses one.
+func (d *Dispatcher) syncApprovedStep(p *project.Project, sshKey string, r *run.Run) (*project.Worktree, error) {
+	wt, tip, err := d.syncer.SyncCommit(p, sshKey, r.PinnedCommit)
+	r.BranchTip = tip
+	if errors.Is(err, project.ErrCommitNotOnBranch) {
+		branch := p.Branch
+		if branch == "" {
+			branch = "the project's default branch"
+		}
+		return nil, fmt.Errorf("%w %s; start the workflow again", ErrApprovedCommitGone, branch)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tip != wt.SHA {
+		d.log.Info("dispatch: branch moved since the workflow was pinned: executing the pinned commit",
+			zap.String("run_id", r.ID), zap.String("commit", wt.SHA), zap.String("tip", tip))
+	}
+	return wt, nil
 }
 
 // bindHeldRun binds a run an approval stands in front of to what that approval is shown. A run that
@@ -346,9 +404,14 @@ func (d *Dispatcher) projectKey(ctx context.Context, p *project.Project) (string
 // that names the ref holding that commit, such as a pull request's plan: its commit may sit on no
 // branch the checkout has fetched, so the ref is fetched, and the commit read where it landed.
 //
+// A retry of failed shards arrives already pinned to the commit its split was graded on, and keeps
+// that pin. The branch is still fetched for it, because this server may never have held the project,
+// and a commit it cannot read is graded as the worst case.
+//
 // It fetches only when a rule in force reads what the run's playbook or configuration does, which
 // a reversibility floor does for any run and a dry-run exclusion or a risk floor does for a dry
-// run, so an install without one pays no fetch on the submit path. The fetch installs none of the
+// run, so an install without one pays no fetch on the submit path. A rule the license does not
+// cover grades nothing, so it causes no fetch and no pin either. The fetch installs none of the
 // project's dependencies, which only the sync for a claimed run does.
 //
 // A failed fetch of a branch refuses the submission, held or not, and the submitter tries again.
@@ -361,7 +424,8 @@ func (d *Dispatcher) projectKey(ctx context.Context, p *project.Project) (string
 // Each unit graded on a fetched branch is pinned to the commit the fetch returned, so the grade and
 // the execution are of one commit. Unpinned, a run nobody held was graded on one commit and claimed
 // later by a sync of the branch, which could hold a push that landed in between and run code no
-// rule read. Pinned, the scan reads that commit by hash and the claim refuses any other. A unit no
+// rule read. Pinned, the scan reads that commit by hash and the claim checks out that commit, even
+// when the branch has moved on, as long as the branch still holds it. See syncGraded. A unit no
 // rule grades by content is left unpinned and runs whatever the branch holds when it is claimed.
 func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run) error {
 	if d.projects == nil || d.syncer == nil {
@@ -371,14 +435,14 @@ func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run
 	fetched := map[string]string{}
 	for _, r := range units {
 		if r == nil || r.ProjectID == "" || r.CommitSHA != "" || !scannable(r) ||
-			!readsPlaybook(policies, r) {
+			!policy.ReadsSource(policies, r) {
 			continue
 		}
 		if r.GitRef != "" {
 			d.fetchRefForGate(ctx, r)
 			continue
 		}
-		if r.PinnedCommit != "" {
+		if r.PinnedCommit != "" && !r.PinnedByGate {
 			continue
 		}
 		sha, ok := fetched[r.ProjectID]
@@ -393,7 +457,9 @@ func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run
 			}
 			fetched[r.ProjectID] = sha
 		}
-		r.PinnedCommit, r.PinnedByGate = sha, true
+		if r.PinnedCommit == "" {
+			r.PinnedCommit, r.PinnedByGate = sha, true
+		}
 	}
 	return nil
 }
@@ -433,28 +499,6 @@ func (d *Dispatcher) fetchRefForGate(ctx context.Context, r *run.Run) {
 	if err != nil {
 		d.log.Warn("dispatch: fetch ref for the gate: "+err.Error(), zap.String("project", p.ID))
 	}
-}
-
-// readsPlaybook reports whether a rule in force decides on what r's playbook or configuration
-// does. A reversibility floor does for every run, and so does a Rego policy that reads
-// input.reversibility. For a dry run, so do a rule that excludes dry runs, a risk floor, and every
-// Rego policy: the scan decides whether the dry run is change free, which decides whether the
-// exclusion applies and how the run is graded, and a Rego policy judges a dry run that is not
-// change free as the real run it may be as well as by what it reads. Nothing else in a rule reads a
-// playbook's or a configuration's content.
-func readsPlaybook(policies []*policy.Policy, r *run.Run) bool {
-	for _, p := range policies {
-		if p == nil {
-			continue
-		}
-		if p.Reversibility != "" || (r.DryRun && (p.ExcludeDryRun || p.MinRisk != "")) {
-			return true
-		}
-		if p.Rego != nil && (r.DryRun || p.Rego.Reads("reversibility")) {
-			return true
-		}
-	}
-	return false
 }
 
 // stampCommit records the commit a sync checked out and refuses a run pinned to a different one. The

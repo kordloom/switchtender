@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"syscall"
 	"time"
 )
@@ -40,10 +41,10 @@ func Blocked(address string) error {
 	if ip == nil {
 		return fmt.Errorf("could not parse resolved address %q", host)
 	}
-	// A NAT64 address carries an IPv4 address in its last four bytes, and a NAT64 gateway connects
-	// to that address. 64:ff9b::a9fe:a9fe reaches 169.254.169.254 through one, so the IPv4 address
-	// inside is held to the same rules as the address itself.
-	if v4 := nat64IPv4(ip); v4 != nil {
+	// A NAT64 address carries an IPv4 address, and a NAT64 gateway connects to that address.
+	// 64:ff9b::a9fe:a9fe reaches 169.254.169.254 through one, so every IPv4 address a gateway could
+	// read out of it is held to the same rules as the address itself.
+	for _, v4 := range nat64IPv4s(ip) {
 		if err := blockedIP(v4); err != nil {
 			return fmt.Errorf("resolved address %q is a NAT64 form of %s: %w", host, v4, err)
 		}
@@ -71,12 +72,18 @@ func blockedIP(ip net.IP) error {
 	return nil
 }
 
-// nat64Prefixes are the NAT64 prefixes whose addresses embed an IPv4 address in their last four
-// bytes: the well-known prefix and the local-use range operators carve /96 prefixes from.
-var nat64Prefixes = []*net.IPNet{
-	mustCIDR("64:ff9b::/96"),
-	mustCIDR("64:ff9b:1::/48"),
-}
+// nat64WellKnown is the well-known NAT64 prefix, whose addresses always embed an IPv4 address in
+// their last four bytes.
+var nat64WellKnown = mustCIDR("64:ff9b::/96")
+
+// nat64LocalUse is the range operators carve NAT64 prefixes of their own from. How long a prefix is
+// decides where its addresses hold the IPv4 address, and nothing in an address says how long it is.
+var nat64LocalUse = mustCIDR("64:ff9b:1::/48")
+
+// nat64Layouts holds the bytes of an IPv6 address that carry the IPv4 address under each prefix
+// length RFC 6052 allows inside nat64LocalUse, in the order /48, /56, /64, and /96. Byte 8 is
+// reserved and belongs to none but the last.
+var nat64Layouts = [][4]int{{6, 7, 9, 10}, {7, 9, 10, 11}, {9, 10, 11, 12}, {12, 13, 14, 15}}
 
 // mustCIDR parses a CIDR literal this package names, panicking on a typo.
 func mustCIDR(s string) *net.IPNet {
@@ -87,19 +94,39 @@ func mustCIDR(s string) *net.IPNet {
 	return n
 }
 
-// nat64IPv4 returns the IPv4 address a NAT64 address embeds, or nil when ip is not in a NAT64
-// prefix.
-func nat64IPv4(ip net.IP) net.IP {
+// nat64IPv4s returns every IPv4 address a NAT64 gateway could read out of ip, or nil when ip is in no
+// NAT64 prefix known here.
+//
+// An address in the local-use range is read under every layout, since the prefix length is the
+// gateway's own setting. The bytes a layout leaves unused are not looked at: a gateway ignores them,
+// so asking for zeros there would let a nonzero one through. A reading of 0.0.0.0 is what the wrong
+// layout finds in the empty bytes of an ordinary address, so it is dropped unless no layout finds
+// anything else.
+func nat64IPv4s(ip net.IP) []net.IP {
 	ip16 := ip.To16()
 	if ip16 == nil || ip.To4() != nil {
 		return nil
 	}
-	for _, p := range nat64Prefixes {
-		if p.Contains(ip16) {
-			return net.IPv4(ip16[12], ip16[13], ip16[14], ip16[15])
+	var layouts [][4]int
+	switch {
+	case nat64WellKnown.Contains(ip16):
+		layouts = nat64Layouts[len(nat64Layouts)-1:]
+	case nat64LocalUse.Contains(ip16):
+		layouts = nat64Layouts
+	default:
+		return nil
+	}
+	var found []net.IP
+	for _, at := range layouts {
+		v4 := net.IPv4(ip16[at[0]], ip16[at[1]], ip16[at[2]], ip16[at[3]])
+		if !v4.IsUnspecified() {
+			found = append(found, v4)
 		}
 	}
-	return nil
+	if len(found) == 0 {
+		return []net.IP{net.IPv4zero}
+	}
+	return found
 }
 
 // metadataIPs are the cloud metadata endpoints that sit outside link-local space, which the
@@ -163,7 +190,8 @@ func BlockedOffHost(address string) error {
 	if err != nil {
 		return fmt.Errorf("split resolved address: %w", err)
 	}
-	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || nat64IPv4(ip).IsLoopback()) {
+	ip := net.ParseIP(host)
+	if ip != nil && (ip.IsLoopback() || slices.ContainsFunc(nat64IPv4s(ip), net.IP.IsLoopback)) {
 		return fmt.Errorf("resolved address %q is this server itself", host)
 	}
 	return nil

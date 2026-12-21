@@ -375,10 +375,12 @@ the grade: a role or include whose name is only computed at run time, one that l
 project, and a module this product does not know to be destructive. An unread include never lowers
 a grade, but a rule that holds only irreversible changes will not hold one whose destructive work
 sits somewhere the grade could not see. Where missing one is unacceptable, hold every change that
-alters state. And a run the gate lets through executes what the branch holds when it starts, a few
-seconds after the grade, so a push landing in that window runs on a grade of the commit before it.
-A held run has no such window: it comes from a project and is pinned to the commit its approver was
-shown, and one that names its playbook by a path on the server is refused.
+alters state. A run graded by its content runs the commit that was graded, even when a push lands
+before it starts, and is refused if that commit has since left the branch. A run queued before a fix
+is pushed therefore runs the code from before the fix: cancel it and submit it again to pick the fix
+up. A run that no rule grades by content runs what the branch holds when it starts. A held run is
+pinned to the commit its approver was shown and is refused once the branch holds another, and one
+that names its playbook by a path on the server is refused.
 
 **Isolation between runs on one executor.** A run without an execution image runs as the server's
 own user, so while two runs overlap, either one's code can read the other's materialized
@@ -388,6 +390,14 @@ shares the server's account. The right to start one without a hold carries that 
 the database, the producer key, and the approval records. Unless `--allow-container-ee` and
 `--default-image` are both set, the server and each worker log a warning at startup saying their
 runs execute on that host as that OS user, and the doctor reports the same finding for the server.
+
+**A NAT64 prefix of your own.** The server refuses to connect to a cloud metadata address, also when
+a NAT64 gateway would translate an IPv6 address into one. It recognizes the well-known prefix,
+64:ff9b::/96, and every prefix length inside the local-use range, 64:ff9b:1::/48. It cannot
+recognize a prefix picked from your own address space, so on such a network block the metadata
+address at the gateway. An address in the local-use range does not say how long its prefix is, so
+every reading of it is checked, and a rare public address there is refused because another reading
+of it looks blocked.
 
 **Availability.** Fail-closed means exactly what it says: if the chain cannot be written or the
 policies cannot be read, changes stop. An attacker who can take down the database can halt

@@ -683,8 +683,8 @@ func stepRun(parent *run.Run, step run.PipelineStep, idx, attempt int, vars map[
 	// that "no rule applied" and "there were no rules" do not leave the same trace, which they did for
 	// every step of every pipeline.
 	child.PolicySet = parent.PolicySet
-	// A commit the pipeline is held to is a commit every step is held to. The executor refuses a run
-	// whose sync produced anything else, and a pinned pipeline whose steps were unpinned would run
+	// A commit the pipeline is held to is a commit every step is held to. The executor checks that
+	// commit out for each step, and a pinned pipeline whose steps were unpinned would run
 	// approved-at-a-revision work against whatever the branch holds now.
 	child.PinnedCommit = parent.PinnedCommit
 	child.PinnedByGate = parent.PinnedByGate

@@ -9,6 +9,7 @@ import (
 
 	"github.com/kordloom/switchtender/internal/grant"
 	"github.com/kordloom/switchtender/internal/outcome"
+	"github.com/kordloom/switchtender/internal/project"
 	"github.com/kordloom/switchtender/internal/run"
 )
 
@@ -56,6 +57,15 @@ type approvalStepView struct {
 	OnApprove []string `json:"on_approve,omitempty"`
 	// OnDeny names the steps a denial or a timeout runs.
 	OnDeny []string `json:"on_deny,omitempty"`
+	// PinnedCommit is the commit the workflow's steps run, which is what an approval covers, empty
+	// for a workflow that draws from no project.
+	PinnedCommit string `json:"pinned_commit,omitempty"`
+	// BranchGap is how far the project's branch has moved past PinnedCommit. It is not part of
+	// StateDigest: a push changes nothing the approval releases, so it must not void a decision.
+	BranchGap *project.BranchGap `json:"branch_gap,omitempty"`
+	// ApprovalMaxAgeHours is how many hours after an approval the first step it releases may still
+	// start, absent when the project sets no limit.
+	ApprovalMaxAgeHours int `json:"approval_max_age_hours,omitempty"`
 	// StateDigest is the digest of exactly this state. Sending it back with a decision binds the
 	// decision to what was shown.
 	StateDigest string `json:"state_digest"`
@@ -76,7 +86,8 @@ type approvalsResponse struct {
 // list held for approval cannot show it, and this is where an approver finds it. Reading the queue
 // is a viewer read: an agent may see that its work waits, which is what keeps it from guessing, and
 // still cannot decide anything, since deciding is an admin route.
-func approvalsHandler(store run.Store, authz *authorizer, log *zap.Logger) http.HandlerFunc {
+func approvalsHandler(store run.Store, facts approvalFactReader, authz *authorizer,
+	log *zap.Logger) http.HandlerFunc {
 	if store == nil {
 		panic("server: approvalsHandler: Store required")
 	}
@@ -113,6 +124,15 @@ func approvalsHandler(store run.Store, authz *authorizer, log *zap.Logger) http.
 			}
 			out = append(out, view)
 		}
+		waiting := make([]*run.Run, 0, len(out))
+		for _, view := range out {
+			waiting = append(waiting, parents[view.RunID])
+		}
+		byRun := facts.read(ctx, waiting...)
+		for i := range out {
+			told := byRun[out[i].RunID]
+			out[i].BranchGap, out[i].ApprovalMaxAgeHours = told.gap, told.maxAgeHours
+		}
 		sort.Slice(out, func(i, j int) bool {
 			if !out[i].RequestedAt.Equal(out[j].RequestedAt) {
 				return out[i].RequestedAt.Before(out[j].RequestedAt)
@@ -140,7 +160,7 @@ func approvalView(r *http.Request, store run.Store, parent, node *run.Run) (appr
 		RequestedAt: node.CreatedAt, Timeout: node.Timeout, RequestedBy: parent.Actor,
 		RequestedByType: parent.ActorType, RequireDistinctApprover: node.RequireDistinctApprover,
 		OnApprove: state.OnApprove, OnDeny: state.OnDeny, StateDigest: digest,
-		RequireReason: node.RequireReason,
+		RequireReason: node.RequireReason, PinnedCommit: parent.PinnedCommit,
 	}
 	if node.StepIndex != nil && *node.StepIndex >= 0 && *node.StepIndex < len(parent.Steps) {
 		view.Description = parent.Steps[*node.StepIndex].Description

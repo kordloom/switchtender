@@ -694,6 +694,11 @@ func check(ctx context.Context, s Stores, p *payload) error {
 			return fmt.Errorf("%w: policy %s (%s): %v", ErrFormat, pol.ID, pol.Name, err)
 		}
 	}
+	for _, pr := range p.Projects {
+		if err := project.ValidateApprovalMaxAge(pr.ApprovalMaxAgeHours); err != nil {
+			return fmt.Errorf("%w: project %s (%s): %v", ErrFormat, pr.ID, pr.Name, err)
+		}
+	}
 	for _, g := range p.Grants {
 		switch {
 		case !grant.ValidSubject(g.Subject):

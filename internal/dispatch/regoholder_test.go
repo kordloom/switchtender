@@ -16,10 +16,10 @@ func TestAStoredRegoPolicyFetchesThePlaybook(t *testing.T) {
 	set := []*policy.Policy{{ID: "pol_r", Name: "rego gate", MaxDestroy: policy.DisabledMaxDestroy,
 		Rego: policytest.StoredRego(t)}}
 	r := &run.Run{Tool: run.ToolAnsible, Playbook: "site.yml"}
-	if !readsPlaybook(set, r) {
-		t.Error("readsPlaybook() = false for a Rego policy this build cannot read, want true")
+	if !policy.ReadsSource(set, r) {
+		t.Error("ReadsSource() = false for a Rego policy this build cannot read, want true")
 	}
-	if readsPlaybook(nil, r) {
-		t.Error("readsPlaybook() = true with no policy, want false, the control")
+	if policy.ReadsSource(nil, r) {
+		t.Error("ReadsSource() = true with no policy, want false, the control")
 	}
 }

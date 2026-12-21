@@ -1307,6 +1307,7 @@ function openProjectEdit(p) {
 	document.getElementById("project-deps").checked = p.install_deps !== false;
 	document.getElementById("project-image").value = p.image || "";
 	document.getElementById("project-pull-credential").value = p.pull_credential_id || "";
+	document.getElementById("project-approval-age").value = projectApprovalHours(p);
 	document.getElementById("project-status").textContent = "";
 	setModalTitle("project", "Edit project");
 	document.getElementById("project-modal").hidden = false;

@@ -1317,6 +1317,12 @@ func TestRetryRun(t *testing.T) {
 				"%w: only 12 MiB free at /data, under the 256 MiB floor", dispatch.ErrLowSpace)},
 			WantStatus: http.StatusServiceUnavailable, WantBodyContains: "under the 256 MiB floor",
 		},
+		{ // Test 9: A held retry of a split whose project moved conflicts and says what to do.
+			Name: "split moved", Retrier: &fakeRetrier{err: fmt.Errorf(
+				"%w: this split ran commit a and the project now holds b: submit the split again",
+				dispatch.ErrSplitMoved)},
+			WantStatus: http.StatusConflict, WantBodyContains: "submit the split again",
+		},
 	}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
