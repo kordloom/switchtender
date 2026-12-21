@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/kordloom/switchtender/internal/run"
+	"github.com/kordloom/switchtender/internal/user"
 )
 
 // TestRequestPathGuard pins that an encoded separator or dot segment is refused before routing,
@@ -38,10 +41,10 @@ func TestRequestPathGuard(t *testing.T) {
 		Path: "/v1/projects/a%5cb", WantRefused: true,
 	}, { // Test 6: A traversal hidden inside a host segment.
 		Path: "/v1/hosts/a%2F..%2Fb/runs", WantRefused: true,
-	}, { // Test 7: A host name that starts with a slash.
-		Path: "/v1/hosts/%2Fetc/facts", WantRefused: true,
-	}, { // Test 8: A host name with an empty part.
-		Path: "/ui/hosts/a%2F%2Fb", WantRefused: true,
+	}, { // Test 7: A host name that starts with a parent segment.
+		Path: "/v1/hosts/..%2Finfra/facts", WantRefused: true,
+	}, { // Test 8: A host name that ends with a parent segment.
+		Path: "/ui/hosts/a%2F..", WantRefused: true,
 	}, { // Test 9: A host route with an extra segment is not a host route.
 		Path: "/v1/hosts/a%2Fb/runs/x", WantRefused: true,
 	}, { // Test 10: The inventory fact route takes no encoded slash.
@@ -56,6 +59,12 @@ func TestRequestPathGuard(t *testing.T) {
 		Path: "/v1/runs", WantStatus: http.StatusOK,
 	}, { // Test 15: An escape that decodes to an ordinary character is not refused.
 		Path: "/v1/hosts/web%201/runs", WantStatus: http.StatusOK,
+	}, { // Test 16: A parent segment inside a host name on the UI page.
+		Path: "/ui/hosts/a%2F..%2Fb", WantRefused: true,
+	}, { // Test 17: A parent segment that starts a host name on the UI page.
+		Path: "/ui/hosts/..%2Finfra", WantRefused: true,
+	}, { // Test 18: An empty part is still refused on a route that takes no host.
+		Path: "/v1/projects/%2Fsrv", WantRefused: true,
 	}}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d", testNum), func(t *testing.T) {
@@ -78,6 +87,81 @@ func TestRequestPathGuard(t *testing.T) {
 					rec.Body.String())
 			}
 		})
+	}
+}
+
+// TestDirectoryHostNamesReachTheirRoutes pins that a host named by a working directory, which is how
+// a Terraform or OpenTofu check records one, is served on every route that addresses a host, and
+// that the gate classifies the decoded path and its cleaned form the same way. The guard refused
+// every such name, so the Drift and Fleet pages linked to pages that answered 400.
+func TestDirectoryHostNamesReachTheirRoutes(t *testing.T) {
+	t.Parallel()
+	hosts := []string{"/srv/tf/net", "./infra", "infra/", "a//b", "a/./b", "./"}
+	store := run.NewMemStore()
+	if err := store.Save(t.Context(), &run.Run{ID: "run_x", Status: run.StatusRunning}); err != nil {
+		t.Fatalf("Save() error = %v", err)
+	}
+	for _, host := range hosts {
+		if err := store.SaveHostFacts(t.Context(), "run_x", []run.HostFacts{
+			{Host: host, Facts: map[string]string{"kernel": "6.8.0"}}}); err != nil {
+			t.Fatalf("SaveHostFacts(%q) error = %v", host, err)
+		}
+	}
+	handler := New(store, &fakeSubmitter{run: &run.Run{ID: "run_x"}}, zap.NewNop()).Handler()
+	routes := []struct {
+		Before, After string
+		// WantPublic is whether the route needs no sign-in.
+		WantPublic bool
+	}{
+		{Before: "/ui/hosts/", WantPublic: true},
+		{Before: "/v1/hosts/", After: "/runs"},
+		{Before: "/v1/hosts/", After: "/facts"},
+	}
+	for _, route := range routes {
+		for _, host := range hosts {
+			t.Run(route.Before+host+route.After, func(t *testing.T) {
+				t.Parallel()
+				target := route.Before + url.PathEscape(host) + route.After
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+				if diff := cmp.Diff(http.StatusOK, rec.Code); diff != "" {
+					t.Errorf("%s status mismatch (-want +got):\n%s\nbody %s", target, diff,
+						rec.Body.String())
+				}
+				for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost,
+					http.MethodDelete} {
+					raw := httptest.NewRequest(method, target, nil)
+					cleaned := httptest.NewRequest(method, target, nil)
+					cleaned.URL.Path = path.Clean(raw.URL.Path)
+					cleaned.URL.RawPath = ""
+					if diff := cmp.Diff(classify(raw), classify(cleaned)); diff != "" {
+						t.Errorf("%s %s is classified differently once cleaned (-raw +cleaned):\n%s",
+							method, target, diff)
+					}
+				}
+				get := httptest.NewRequest(http.MethodGet, target, nil)
+				if got := !(&authGate{}).protects(get); got != route.WantPublic {
+					t.Errorf("%s public = %v, want %v", target, got, route.WantPublic)
+				}
+			})
+		}
+	}
+}
+
+// gateReading is everything the auth gate decides about a request from its path.
+type gateReading struct {
+	Role                                             user.Role
+	Object, Actor                                    string
+	Protected, SignIn, Hook, Callback, CrossSitePost bool
+}
+
+// classify returns what the auth gate decides about r from its path.
+func classify(r *http.Request) gateReading {
+	r.Header.Set("Sec-Fetch-Site", "cross-site")
+	return gateReading{
+		Role: requiredRole(r), Object: delegatedObject(r), Actor: unauthenticatedActor(r),
+		Protected: (&authGate{}).protects(r), SignIn: isSignIn(r), Hook: isHook(r),
+		Callback: isCallback(r), CrossSitePost: crossSiteWrite(r),
 	}
 }
 

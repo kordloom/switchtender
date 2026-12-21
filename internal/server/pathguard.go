@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 
 	"go.uber.org/zap"
@@ -37,9 +38,13 @@ var slashHostRoutes = [][]string{
 // the mux never served. This guard closes that by refusing every encoded slash outside the host
 // segment of slashHostRoutes, every encoded dot segment, and every encoded backslash or NUL. What
 // passes decodes into the same segments the mux matched, so the gate and the mux read one route.
-// The only exception is the host segment of a table route, whose fixed literals on either side keep
-// every prefix and suffix check the gate makes on the route the mux chose, and whose host value is
-// itself refused when it holds an empty or dot segment.
+//
+// The one exception is the host segment of a table route. A Terraform or OpenTofu check records its
+// working directory as the host, so /srv/tf/net, ./infra, and infra/ are all real names, and a host
+// value may hold empty and "." parts. A cleaner that collapses those only shortens the host: the
+// fixed words on either side of it still hold, so every prefix and suffix check the gate makes
+// answers for the route the mux chose, cleaned or not. A ".." part is refused, since collapsing one
+// can remove a fixed word and leave the route.
 func requestPathGuard(log *zap.Logger, next http.Handler) http.Handler {
 	if log == nil {
 		panic("server: requestPathGuard: logger required")
@@ -83,8 +88,8 @@ func encodedPathProblem(escaped string) string {
 		if i != host {
 			return "holds an encoded slash"
 		}
-		if !cleanHostName(dec) {
-			return "holds a host name with an empty or dot segment"
+		if hasParentPart(dec) {
+			return "holds a host name with a parent segment"
 		}
 	}
 	return ""
@@ -115,13 +120,8 @@ func slashHostIndex(decoded []string) int {
 	return -1
 }
 
-// cleanHostName reports whether every slash-separated part of a host name is non-empty and not a
-// dot segment, so the decoded path holding it is already clean and no path cleaner collapses it.
-func cleanHostName(host string) bool {
-	for part := range strings.SplitSeq(host, "/") {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	return true
+// hasParentPart reports whether any slash-separated part of a host name is "..", the one part whose
+// collapse can take a cleaned path out of the route that holds it.
+func hasParentPart(host string) bool {
+	return slices.Contains(strings.Split(host, "/"), "..")
 }

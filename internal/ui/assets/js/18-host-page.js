@@ -79,11 +79,7 @@ async function loadFleet() {
 			const tr = document.createElement("tr");
 			const hostCell = document.createElement("td");
 			hostCell.className = "mono";
-			const hostLink = document.createElement("a");
-			hostLink.href = "/ui/hosts/" + encodeURIComponent(h.host);
-			hostLink.textContent = hostLabel(h.host);
-			hostLink.title = h.host;
-			hostCell.appendChild(hostLink);
+			hostCell.appendChild(hostNameNode(h.host));
 			tr.appendChild(hostCell);
 			const fails = document.createElement("td");
 			fails.textContent = h.failures + " / " + h.total;
@@ -133,11 +129,7 @@ async function loadDrift() {
 			const tr = document.createElement("tr");
 			const hostCell = document.createElement("td");
 			hostCell.className = "mono";
-			const hostLink = document.createElement("a");
-			hostLink.href = "/ui/hosts/" + encodeURIComponent(h.host);
-			hostLink.textContent = hostLabel(h.host);
-			hostLink.title = h.host;
-			hostCell.appendChild(hostLink);
+			hostCell.appendChild(hostNameNode(h.host));
 			tr.appendChild(hostCell);
 			const state = document.createElement("td");
 			const chip = document.createElement("span");
