@@ -14,9 +14,10 @@ import (
 const workerHostExecutionRemedy = "Set --allow-container-ee and --default-image on this worker to " +
 	"run them in a container. See docs/threat-model.md."
 
-// checkDefaultImage refuses a fallback image with container execution off. Every run that pins no
-// image takes the fallback, and a run with an image is refused when containers are off, so such an
-// executor would refuse every run it was handed rather than run any of them.
+// checkDefaultImage refuses a worker's fallback image with container execution off. Every run that
+// pins no image takes the fallback, and a run with an image is refused when containers are off, so
+// such a worker would refuse every run it was handed rather than run any of them. A server is not
+// held to this: see warnDefaultImage.
 func checkDefaultImage(allowContainer bool, defaultImage string) error {
 	if defaultImage == "" || allowContainer {
 		return nil
@@ -25,6 +26,29 @@ func checkDefaultImage(allowContainer bool, defaultImage string) error {
 		"would be refused: a run that pins no image takes the default image, and container "+
 		"execution is off. Add --allow-container-ee, or drop --default-image to run unpinned runs "+
 		"on this host", ErrUsage, defaultImage)
+}
+
+// defaultImageMessage is the server's startup warning for a fallback image with container execution
+// off.
+const defaultImageMessage = "--default-image is set without --allow-container-ee: runs that take " +
+	"the default image are refused on this server and must go to a worker that allows containers"
+
+// warnDefaultImage logs one warning when a server has a fallback image and container execution off.
+// The image is pinned onto a run when it is submitted, wherever it then executes, so a server with
+// no container runtime sets it for the workers its queues reach. Refusing to start took down an
+// install set up that way.
+func warnDefaultImage(log *zap.Logger, allowContainer bool, defaultImage string) {
+	if defaultImage == "" || allowContainer {
+		return
+	}
+	log.Warn(defaultImageMessage, zap.String("default_image", defaultImage))
+}
+
+// warnServeExecution logs what this server's own settings mean for where its runs execute.
+func warnServeExecution(log *zap.Logger) {
+	warnDefaultImage(log, serveAllowContainerEE, serveDefaultImage)
+	warnHostExecution(log, serveAllowContainerEE, serveDefaultImage, "the database and keys",
+		server.HostExecutionRemedy)
 }
 
 // hostExecutionMessage is the startup warning for an executor that runs work on its own host. holds
