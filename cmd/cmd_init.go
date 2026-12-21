@@ -106,9 +106,30 @@ func runInit(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	// Init records the admin it creates in the audit chain, which binds the chain to an install.
-	// With a key in hand that has to be the install the key names, or the first server to start with
-	// it would find the chain bound to a different one.
+	// The keys go to disk before anything is written that depends on them. Init records the admin it
+	// creates in the audit chain, which binds the chain to the install the audit key names, and the
+	// config used to be written after that. When saving the admin or writing the file then failed, the
+	// only copy of the key was gone and the chain stayed bound to it, so the server refused to start.
+	env := "SWITCHTENDER_ENCRYPTION_KEY=" + key + "\nSWITCHTENDER_ENCRYPTION_SALT=" + salt + "\n"
+	if auditKey != "" {
+		env += identity.KeyEnv + "=" + auditKey + "\n"
+	}
+	if err := writeInitConfig(initConfig, []byte(env)); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+	if err := finishInit(cmd.Context(), bundle, kept, auditKey); err != nil {
+		return fmt.Errorf("init stopped after saving the keys to %s: fix the cause and rerun it with "+
+			"--force, which keeps them: %w", initConfig, err)
+	}
+	return nil
+}
+
+// finishInit creates the first admin account and writes the systemd unit, once the config file
+// holds the keys. kept reports that the encryption key and salt were already in that file, and
+// auditKey is the audit signing seed it holds, empty for none.
+func finishInit(ctx context.Context, bundle storeBundle, kept bool, auditKey string) error {
+	// With a key in hand the chain has to be bound to the install the key names, or the first server
+	// to start with it would find the chain bound to a different one.
 	if auditKey != "" {
 		restore := setEnv(identity.KeyEnv, auditKey)
 		defer restore()
@@ -118,7 +139,7 @@ func runInit(cmd *cobra.Command, _ []string) error {
 	// username, so init could not be rerun at all: not with --force to regenerate a systemd unit,
 	// which is what the flag is for, and not after deleting the config to start over with new keys,
 	// which is what its help says to do. The account is left as it is, password included.
-	adminExists, err := accountExists(cmd.Context(), bundle.Users(), initAdmin)
+	adminExists, err := accountExists(ctx, bundle.Users(), initAdmin)
 	if err != nil {
 		return err
 	}
@@ -136,20 +157,12 @@ func runInit(cmd *cobra.Command, _ []string) error {
 		}
 		// The first administrator is local, and is exactly the account a misconfigured username claim would otherwise be handed.
 		admin.Source = "local"
-		if err := recordCLI(cmd.Context(), bundle.Audits(), initDB, "/cli/init/admin"); err != nil {
+		if err := recordCLI(ctx, bundle.Audits(), initDB, "/cli/init/admin"); err != nil {
 			return err
 		}
-		if err := bundle.Users().Save(cmd.Context(), admin); err != nil {
+		if err := bundle.Users().Save(ctx, admin); err != nil {
 			return fmt.Errorf("save admin: %w", err)
 		}
-	}
-
-	env := "SWITCHTENDER_ENCRYPTION_KEY=" + key + "\nSWITCHTENDER_ENCRYPTION_SALT=" + salt + "\n"
-	if auditKey != "" {
-		env += identity.KeyEnv + "=" + auditKey + "\n"
-	}
-	if err := os.WriteFile(initConfig, []byte(env), 0o600); err != nil {
-		return fmt.Errorf("write config: %w", err)
 	}
 
 	if initSystemd != "" {
@@ -296,6 +309,42 @@ func initAuditKey(ctx context.Context, audits audit.Store, stored, db string) (s
 		return "", fmt.Errorf("generate audit key: %w", err)
 	}
 	return seed, nil
+}
+
+// writeInitConfig puts data in the environment file at path, whole or not at all.
+//
+// The file can hold the only copy of the install's keys, and writing over it in place empties it
+// first, so a disk that filled up during a --force rerun destroyed them. The data goes to a new
+// file beside it, readable only by its owner, and takes the name once it is on disk. A path that is
+// a symbolic link keeps the link and replaces the file it points to.
+func writeInitConfig(path string, data []byte) error {
+	if target, err := filepath.EvalSymlinks(path); err == nil {
+		path = target
+	}
+	dir := filepath.Dir(path)
+	// CreateTemp makes the file mode 0600.
+	tmp, err := os.CreateTemp(dir, ".switchtender-init-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.Write(data)
+	if err == nil {
+		err = tmp.Sync()
+	}
+	if err := errors.Join(err, tmp.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	// The new name is on disk once its directory is. Not every platform can sync one, and the data
+	// itself is already safe, so a refusal here is not a failed write.
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 // setEnv sets name to value for this process and returns the function that puts back what was
