@@ -270,15 +270,15 @@ ORDER BY seq DESC LIMIT ?`
 
 // ListWithoutBeats returns up to limit entries that are not span beats, newest first. The first
 // read takes the newest rows that do not wear the span marker pair, and the second takes the rows
-// that do, back to the oldest of the first read when it filled a page, so a near-miss among them is
-// kept. See audit.MergeWithoutBeats.
+// that do and are not certainly beats, back to the oldest of the first read when it filled a page,
+// so a near-miss among them is kept. See audit.MergeWithoutBeats.
 func (s *auditStore) ListWithoutBeats(ctx context.Context, limit int) ([]*audit.Entry, error) {
 	if limit < 1 {
 		limit = 1
 	}
 	const others = `SELECT id, at, actor, actor_type, on_behalf_of, method, path, content_digest, seq, prev_hash, hash, nonce, install_id FROM audit_entries
-WHERE NOT (actor = ? AND method = ?) ORDER BY seq DESC LIMIT ?`
-	rows, err := s.db.QueryContext(ctx, others, audit.SpanActor, audit.SpanMethod, limit)
+WHERE ` + notSpanMarked + ` ORDER BY seq DESC LIMIT ?`
+	rows, err := s.db.QueryContext(ctx, others, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list audit entries without beats: %w", err)
 	}
@@ -290,17 +290,40 @@ WHERE NOT (actor = ? AND method = ?) ORDER BY seq DESC LIMIT ?`
 	if len(page) == limit {
 		floor = page[len(page)-1].Seq
 	}
-	const marked = `SELECT id, at, actor, actor_type, on_behalf_of, method, path, content_digest, seq, prev_hash, hash, nonce, install_id FROM audit_entries
-WHERE actor = ? AND method = ? AND seq > ? ORDER BY seq DESC`
-	rows, err = s.db.QueryContext(ctx, marked, audit.SpanActor, audit.SpanMethod, floor)
+	spans, _, err := s.nearMissBeats(ctx, floor, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list audit entries without beats: %w", err)
-	}
-	spans, err := scanAudit(rows)
-	if err != nil {
-		return nil, fmt.Errorf("list audit entries without beats: %w", err)
+		return nil, err
 	}
 	return audit.MergeWithoutBeats(page, spans, limit), nil
+}
+
+// nearMissBeats returns the newest entries above floor that wear the span marker pair and are not
+// beats, up to limit of them, and how many rows it read to find them. The database leaves out the
+// rows that are certainly beats, so the rows read are the near-misses and the few real beats whose
+// numbers are too long for its test.
+func (s *auditStore) nearMissBeats(ctx context.Context, floor int64,
+	limit int) (found []*audit.Entry, read int, err error) {
+	const doubtful = `SELECT id, at, actor, actor_type, on_behalf_of, method, path, content_digest, seq, prev_hash, hash, nonce, install_id FROM ` + doubtfulSpanRows + `
+WHERE ` + doubtfulSpan + ` AND seq > ? ORDER BY seq DESC`
+	rows, err := s.db.QueryContext(ctx, doubtful, floor)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list audit entries without beats: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for len(found) < limit && rows.Next() {
+		e, err := scanAuditRow(rows)
+		if err != nil {
+			return nil, read, fmt.Errorf("list audit entries without beats: %w", err)
+		}
+		read++
+		if !audit.IsSpanMarker(e) {
+			found = append(found, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, read, fmt.Errorf("list audit entries without beats: %w", err)
+	}
+	return found, read, nil
 }
 
 // Entry returns the entry with this id, read by primary key, or audit.ErrEntryNotFound.
@@ -399,24 +422,33 @@ func scanAudit(rows *sql.Rows) ([]*audit.Entry, error) {
 	defer func() { _ = rows.Close() }()
 	out := []*audit.Entry{}
 	for rows.Next() {
-		var (
-			e  audit.Entry
-			at string
-		)
-		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.ActorType, &e.OnBehalfOf, &e.Method, &e.Path,
-			&e.ContentDigest, &e.Seq, &e.PrevHash, &e.Hash, &e.Nonce, &e.InstallID); err != nil {
-			return nil, fmt.Errorf("scan audit entry: %w", err)
+		e, err := scanAuditRow(rows)
+		if err != nil {
+			return nil, err
 		}
-		var err error
-		if e.At, err = sqlutil.ParseTime(at); err != nil {
-			return nil, fmt.Errorf("scan audit entry: %w", err)
-		}
-		out = append(out, &e)
+		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("scan audit entries: %w", err)
 	}
 	return out, nil
+}
+
+// scanAuditRow reads the entry on the row rows is at.
+func scanAuditRow(rows *sql.Rows) (*audit.Entry, error) {
+	var (
+		e  audit.Entry
+		at string
+	)
+	if err := rows.Scan(&e.ID, &at, &e.Actor, &e.ActorType, &e.OnBehalfOf, &e.Method, &e.Path,
+		&e.ContentDigest, &e.Seq, &e.PrevHash, &e.Hash, &e.Nonce, &e.InstallID); err != nil {
+		return nil, fmt.Errorf("scan audit entry: %w", err)
+	}
+	var err error
+	if e.At, err = sqlutil.ParseTime(at); err != nil {
+		return nil, fmt.Errorf("scan audit entry: %w", err)
+	}
+	return &e, nil
 }
 
 // SaveAnchor records one anchor, which fixes a chain link somewhere this install cannot rewrite

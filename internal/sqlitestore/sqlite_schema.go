@@ -613,6 +613,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_span ON audit_entries(actor, method, seq);
 -- it. The index holds outcome entries only, so that question costs a lookup instead of a scan of
 -- the chain.
 CREATE INDEX IF NOT EXISTS idx_audit_outcome ON audit_entries(path) WHERE method = 'RUN';
+` + auditBeatIndexes + `
 CREATE TABLE IF NOT EXISTS policies (
 	id               TEXT PRIMARY KEY,
 	name             TEXT NOT NULL DEFAULT '',

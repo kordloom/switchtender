@@ -182,8 +182,9 @@ func SpanScanLimit(limit int) int {
 
 // MergeWithoutBeats builds the newest-first page of at most limit entries that ListWithoutBeats
 // returns, from two reads a store can make cheaply. others is the newest limit entries that do not
-// wear the span actor and method together, newest first. marked is every entry that does wear
-// them, at least down to the oldest entry in others when others is a full page, in any order.
+// wear the span actor and method together, newest first. marked is the entries that do wear them, in
+// any order: at least the newest limit that are not beats, or every one of those down to the oldest
+// entry in others when others is a full page. Beats among them are dropped here.
 //
 // The split exists because the database can match the marker pair but not the round-trip test that
 // makes an entry a beat. Filtering on the pair alone would let anyone who can append an entry as
