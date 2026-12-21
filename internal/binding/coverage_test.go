@@ -48,6 +48,8 @@ var uncovered = map[string]string{ //nolint:gochecknoglobals // Not modified, si
 		"commit itself is sealed through PinnedCommit",
 	"ImageDigest":    "the image digest resolved at execution",
 	"ResolvedHosts":  "the hosts resolved at execution",
+	"BranchTip":      "the branch's commit, read at execution",
+	"ApprovalAge":    "the approval's age, compared at execution",
 	"AuditReceipt":   "written after the run ends",
 	"RetryOf":        "lineage shown to people; a retry is built from the row it names and sealed then",
 	"RerunOf":        "lineage shown to people, read by no rule or gate",

@@ -1189,6 +1189,13 @@ func runMeta(r *run.Run) []metaRow {
 	if r.PinnedCommit != "" {
 		add("Pinned to commit", r.PinnedCommit)
 	}
+	// A step of an approved workflow runs its pinned commit after the branch has moved on, so the
+	// evidence names what the branch held beside it.
+	add("Branch at sync", r.BranchTip)
+	if a := r.ApprovalAge; a != nil {
+		add("Approval given", a.ApprovedAt.UTC().Format(time.RFC3339))
+		add("Approval age limit", fmt.Sprintf("%dh", a.LimitHours))
+	}
 	// What the rules were, not only which one fired. A run nothing stopped has no rule to name, and
 	// without this the record could not tell that from an install that had no rules at the time.
 	if set := r.PolicySet; set != nil {

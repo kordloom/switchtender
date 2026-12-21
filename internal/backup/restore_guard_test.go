@@ -14,6 +14,7 @@ import (
 
 	"github.com/kordloom/switchtender/internal/credential"
 	"github.com/kordloom/switchtender/internal/grant"
+	"github.com/kordloom/switchtender/internal/project"
 	"github.com/kordloom/switchtender/internal/user"
 )
 
@@ -27,6 +28,7 @@ import (
 // and https. Restore was the path that did not.
 func TestCheckRefusesAFileTheAPIWouldRefuse(t *testing.T) {
 	t.Parallel()
+	negative := -1
 	tests := []struct {
 		Name    string
 		Payload *payload
@@ -56,6 +58,12 @@ func TestCheckRefusesAFileTheAPIWouldRefuse(t *testing.T) {
 			ID: "gr_2", Subject: "user_1", Object: "cred_1", Access: grant.Access("root"),
 		}}},
 		WantErr: "not an access level",
+	}, { // Test 4: An approval age limit below zero, which is neither a limit nor the lack of one.
+		Name: "approval age limit",
+		Payload: &payload{Projects: []*project.Project{{
+			ID: "proj_1", Name: "site", ApprovalMaxAgeHours: &negative,
+		}}},
+		WantErr: "approval_max_age_hours",
 	}}
 	for testNum, test := range tests {
 		t.Run(test.Name, func(t *testing.T) {

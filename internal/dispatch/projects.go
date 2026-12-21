@@ -68,17 +68,23 @@ func (d *Dispatcher) resolveProject(ctx context.Context, r *run.Run, spec *round
 	// A run naming a ref executes the commit that ref holds rather than the branch tip. That is how a
 	// review plan runs a pull request's head, which sits on no branch the project tracks. The pin it
 	// always carries is enforced below exactly as for any pinned run. A run pinned only by the rules
-	// executes the commit they graded, wherever the branch has moved to since.
+	// executes the commit they graded, wherever the branch has moved to since, and a step of an
+	// approved workflow executes the commit the workflow was approved at in the same way.
 	var wt *project.Worktree
 	switch {
 	case r.GitRef != "":
 		wt, err = d.syncer.SyncRef(p, sshKey, r.GitRef)
 	case r.PinnedByGate && r.PinnedCommit != "":
 		wt, err = d.syncGraded(p, sshKey, r)
+	case r.StepIndex != nil && r.PinnedCommit != "":
+		if err = d.checkApprovalAge(ctx, p, r); err != nil {
+			return cleanup, err
+		}
+		wt, err = d.syncApprovedStep(p, sshKey, r)
 	default:
 		wt, err = d.syncer.Sync(p, sshKey)
 	}
-	if errors.Is(err, ErrGradedCommitGone) {
+	if errors.Is(err, ErrGradedCommitGone) || errors.Is(err, ErrApprovedCommitGone) {
 		return cleanup, err
 	}
 	if err != nil {
@@ -137,6 +143,30 @@ func (d *Dispatcher) syncGraded(p *project.Project, sshKey string, r *run.Run) (
 	}
 	if tip != wt.SHA {
 		d.log.Info("dispatch: branch moved since the run was graded: executing the graded commit",
+			zap.String("run_id", r.ID), zap.String("commit", wt.SHA), zap.String("tip", tip))
+	}
+	return wt, nil
+}
+
+// syncApprovedStep checks out the commit the workflow step r belongs to is pinned to, which is the one
+// its approval covers, and stamps the commit the branch holds now beside it. The branch may have moved
+// while the approval waited, and the newer code is what nobody approved, so the step runs the pinned
+// commit. A commit that has left the branch is refused, for the reason syncGraded refuses one.
+func (d *Dispatcher) syncApprovedStep(p *project.Project, sshKey string, r *run.Run) (*project.Worktree, error) {
+	wt, tip, err := d.syncer.SyncCommit(p, sshKey, r.PinnedCommit)
+	r.BranchTip = tip
+	if errors.Is(err, project.ErrCommitNotOnBranch) {
+		branch := p.Branch
+		if branch == "" {
+			branch = "the project's default branch"
+		}
+		return nil, fmt.Errorf("%w %s; start the workflow again", ErrApprovedCommitGone, branch)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tip != wt.SHA {
+		d.log.Info("dispatch: branch moved since the workflow was pinned: executing the pinned commit",
 			zap.String("run_id", r.ID), zap.String("commit", wt.SHA), zap.String("tip", tip))
 	}
 	return wt, nil

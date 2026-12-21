@@ -169,6 +169,8 @@ type Dispatcher struct {
 	projects project.Store
 	// syncer maintains project checkouts.
 	syncer *project.Syncer
+	// gaps remembers how far each project's branch has moved past the commits approvals wait on.
+	gaps branchGaps
 	// webhooks receive terminal run notifications.
 	webhooks []string
 	// slackWebhooks receive a Slack-formatted terminal run notification.

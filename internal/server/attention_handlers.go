@@ -59,7 +59,8 @@ type attentionResponse struct {
 // who can act, and what happens next. ?blocker= narrows the items to one main blocker, and the
 // counts always cover them all. Reading it is a viewer read, the same as the run list it is drawn
 // from.
-func attentionHandler(src *attention.Source, authz *authorizer, log *zap.Logger) http.HandlerFunc {
+func attentionHandler(src *attention.Source, facts approvalFactReader, authz *authorizer,
+	log *zap.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		blocker := attention.Blocker(r.URL.Query().Get("blocker"))
 		if blocker != "" && !slices.Contains(attention.Order, blocker) {
@@ -98,8 +99,29 @@ func attentionHandler(src *attention.Source, authz *authorizer, log *zap.Logger)
 				resp.Items = append(resp.Items, it)
 			}
 		}
+		addApprovalFacts(r.Context(), facts, resp.Items)
 		resp.Count = len(resp.Items)
 		respondJSON(w, log, http.StatusOK, resp, wantsPretty(r))
+	}
+}
+
+// addApprovalFacts puts on each item's approvals how far the branch has moved past the commit they
+// cover and how long an approval lasts. Only the items being answered are read, so a caller's poll
+// never fetches a project it is not shown, and the alert monitor and the doctor, which evaluate the
+// same items, fetch nothing.
+func addApprovalFacts(ctx context.Context, facts approvalFactReader, items []attention.Item) {
+	var waiting []*run.Run
+	for _, it := range items {
+		if it.Run != nil && len(it.Approvals()) > 0 {
+			waiting = append(waiting, it.Run)
+		}
+	}
+	byRun := facts.read(ctx, waiting...)
+	for _, it := range items {
+		for _, ap := range it.Approvals() {
+			told := byRun[it.RunID]
+			ap.BranchGap, ap.ApprovalMaxAgeHours = told.gap, told.maxAgeHours
+		}
 	}
 }
 

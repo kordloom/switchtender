@@ -125,11 +125,15 @@ func fillEverything(t *testing.T, ctx context.Context, s Stores) {
 		Effect: policy.EffectRequireApproval, MaxDestroy: 5, CreatedAt: later,
 	}))
 
+	noLimit := 0
 	must(s.Projects.Save(ctx, &project.Project{
 		ID: "proj_1", Name: "app", RepoURL: "https://example.com/app.git", Branch: "main",
 		CredentialID: "cred_1", InstallDeps: true, Image: "ghcr.io/example/runner:1",
-		PullCredentialID: "cred_2", OrgID: "org_1", CreatedAt: testFillTime,
+		PullCredentialID: "cred_2", OrgID: "org_1", ApprovalMaxAgeHours: &noLimit,
+		CreatedAt: testFillTime,
 	}))
+	// This one sets no approval age limit, which has to come back unset rather than as zero, since
+	// zero lifts the limit.
 	must(s.Projects.Save(ctx, &project.Project{
 		ID: "proj_2", Name: testUnicode, RepoURL: "https://example.com/b.git", CreatedAt: later,
 	}))

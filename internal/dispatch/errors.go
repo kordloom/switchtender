@@ -122,6 +122,16 @@ var ErrCommitMoved = errors.New("the project moved to a different commit since t
 // graded no longer on its project's branch. Nobody approved such a run, so it does not say so.
 var ErrGradedCommitGone = errors.New("the graded commit has left the project's branch")
 
+// ErrApprovedCommitGone is returned when a step of an approved workflow finds the commit the workflow
+// is pinned to no longer on the project's branch. The refusal names the branch after it.
+var ErrApprovedCommitGone = errors.New("approved commit is no longer on")
+
+// ErrApprovalTime is returned when a step of an approved workflow cannot be told how old its approval
+// is, because the workflow's records or the decision's own entry could not be read. The step does not
+// run, since nothing says the approval is still within the project's limit.
+var ErrApprovalTime = errors.New("could not tell when this workflow was approved, so the approval's " +
+	"age is unknown; start the workflow again")
+
 // ErrSelfApproval is returned when the person who asked for a run tries to approve it and the rule
 // that held it requires a different approver. It is separation of duties: a gate the requester can
 // release themselves records a signature but stops nothing.

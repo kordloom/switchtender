@@ -1,3 +1,18 @@
+// DEFAULT_APPROVAL_HOURS is the approval age limit the server gives a project that sets none.
+const DEFAULT_APPROVAL_HOURS = 24;
+
+// projectApprovalHours returns how many hours after an approval a project lets the work it releases
+// start. Zero is a limit of its own, meaning none, so only a missing one reads as the default.
+function projectApprovalHours(p) {
+	return p.approval_max_age_hours ?? DEFAULT_APPROVAL_HOURS;
+}
+
+// projectApprovalAge words that limit for the inspect drawer.
+function projectApprovalAge(p) {
+	const hours = projectApprovalHours(p);
+	return hours === 0 ? "No limit" : hours + "h";
+}
+
 // wireProjectForm hooks the project dialog up to POST /projects for a new record and PUT
 // /projects/{id} when editing. The New button resets the dialog to add mode.
 function wireProjectForm() {
@@ -15,6 +30,7 @@ function wireProjectForm() {
 		document.getElementById("project-deps").checked = true;
 		document.getElementById("project-image").value = "";
 		document.getElementById("project-pull-credential").value = "";
+		document.getElementById("project-approval-age").value = DEFAULT_APPROVAL_HOURS;
 		document.getElementById("project-status").textContent = "";
 		setModalTitle("project", "Add a project");
 	};
@@ -31,6 +47,7 @@ function wireProjectForm() {
 		if (inFlight) return;
 		const status = document.getElementById("project-status");
 		const editId = form.dataset.editId;
+		const approvalAge = document.getElementById("project-approval-age").value;
 		const payload = {
 			name: document.getElementById("project-name").value.trim(),
 			repo_url: document.getElementById("project-repo").value.trim(),
@@ -39,6 +56,8 @@ function wireProjectForm() {
 			install_deps: document.getElementById("project-deps").checked,
 			image: document.getElementById("project-image").value.trim(),
 			pull_credential_id: document.getElementById("project-pull-credential").value,
+			// An empty field is left out, which keeps the stored limit. Sent as zero it would lift it.
+			approval_max_age_hours: approvalAge === "" ? undefined : Number(approvalAge),
 		};
 		inFlight = true;
 		if (submitBtn) submitBtn.disabled = true;
@@ -117,6 +136,7 @@ async function loadProjects() {
 				{ label: "Image", value: p.image },
 				{ label: "Install deps", value: p.install_deps ? "yes" : "no" },
 				{ label: "Pull credential", value: credLabel(p.pull_credential_id) },
+				{ label: "Approval age limit", value: projectApprovalAge(p) },
 				{ label: "Created", value: fmtTime(p.created_at) },
 				{ label: "ID", value: p.id, copy: true },
 			]);

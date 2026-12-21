@@ -17,6 +17,52 @@ func Contract(t *testing.T, newStore func() project.Store) {
 	t.Run("lifecycle", func(t *testing.T) { testLifecycle(t, newStore()) })
 	t.Run("list ordered", func(t *testing.T) { testList(t, newStore()) })
 	t.Run("update", func(t *testing.T) { testUpdate(t, newStore()) })
+	t.Run("approval age limit", func(t *testing.T) { testApprovalAgeLimit(t, newStore()) })
+}
+
+// testApprovalAgeLimit verifies a project that sets no approval age limit stays apart from one that
+// sets zero, through both a save and an update, since one means a day and the other no limit.
+func testApprovalAgeLimit(t *testing.T, store project.Store) {
+	ctx := context.Background()
+	zero, week := 0, 168
+	tests := []struct {
+		// Hours is the stored setting.
+		Hours *int
+		// Want is the limit it stands for.
+		Want int
+	}{{ // Test 0: Unset is the default.
+		Hours: nil, Want: project.DefaultApprovalMaxAgeHours,
+	}, { // Test 1: Zero is no limit.
+		Hours: &zero, Want: 0,
+	}, { // Test 2: A chosen limit.
+		Hours: &week, Want: 168,
+	}}
+	for testNum, test := range tests {
+		p := &project.Project{ID: "proj_age", Name: "age", RepoURL: "r",
+			ApprovalMaxAgeHours: test.Hours, CreatedAt: time.Now()}
+		for name, write := range map[string]func(context.Context, *project.Project) error{
+			"Save": store.Save, "Update": store.Update,
+		} {
+			if name == "Update" {
+				other := *p
+				other.ApprovalMaxAgeHours = &week
+				if err := store.Save(ctx, &other); err != nil {
+					t.Fatalf("test %d Save() error = %v", testNum, err)
+				}
+			}
+			if err := write(ctx, p); err != nil && !errors.Is(err, project.ErrNotFound) {
+				t.Fatalf("test %d %s() error = %v", testNum, name, err)
+			}
+			got, err := store.Get(ctx, p.ID)
+			if err != nil {
+				t.Fatalf("test %d Get() error = %v", testNum, err)
+			}
+			if (got.ApprovalMaxAgeHours == nil) != (test.Hours == nil) || got.ApprovalAgeLimit() != test.Want {
+				t.Errorf("test %d %s() left hours %v, limit %d, want %v, %d", testNum, name,
+					got.ApprovalMaxAgeHours, got.ApprovalAgeLimit(), test.Hours, test.Want)
+			}
+		}
+	}
 }
 
 // testUpdate verifies an update changes the mutable fields, preserves the creation time, and

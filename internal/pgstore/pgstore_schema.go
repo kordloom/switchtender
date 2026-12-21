@@ -79,6 +79,10 @@ CREATE TABLE IF NOT EXISTS runs (
 	pinned_commit TEXT NOT NULL DEFAULT '',
 	-- Set when only the gate pinned the run, so a rerun drops the pin and is graded again.
 	pinned_by_gate INTEGER NOT NULL DEFAULT 0,
+	-- The commit the project's branch held when a step of an approved workflow synced, empty for any
+	-- other run.
+	branch_tip TEXT NOT NULL DEFAULT '',
+	approval_age TEXT NOT NULL DEFAULT '',
 	policy_set TEXT NOT NULL DEFAULT '',
 	actor_user_id TEXT NOT NULL DEFAULT '',
 	plan_destroys INTEGER,
@@ -207,6 +211,8 @@ ALTER TABLE runs ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS use_fact_cache INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS paths_by_admin INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS pinned_by_gate INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS branch_tip TEXT NOT NULL DEFAULT '';
+ALTER TABLE runs ADD COLUMN IF NOT EXISTS approval_age TEXT NOT NULL DEFAULT '';
 ALTER TABLE runs ADD COLUMN IF NOT EXISTS fact_cache_timeout INTEGER NOT NULL DEFAULT 0;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_idempotency_key ON runs(idempotency_key) WHERE idempotency_key <> '';
 -- At most one unfinished provisioning callback run per template and host, the guard against two
@@ -480,9 +486,11 @@ CREATE TABLE IF NOT EXISTS projects (
 	image         TEXT NOT NULL DEFAULT '',
 	pull_credential_id TEXT NOT NULL DEFAULT '',
 	org_id        TEXT NOT NULL DEFAULT '',
+	approval_max_age_hours INTEGER,
 	created_at    TEXT NOT NULL
 );
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS org_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS approval_max_age_hours INTEGER;
 CREATE TABLE IF NOT EXISTS templates (
 	id             TEXT PRIMARY KEY,
 	name           TEXT NOT NULL DEFAULT '',

@@ -274,6 +274,21 @@ function renderRiskCallout(run) {
 	head.appendChild(riskBadge(risk));
 	if (run.reversibility) head.appendChild(undoBadge(run.reversibility));
 	host.appendChild(head);
+	const covers = branchGapText(run.pinned_commit, run.branch_gap, run.kind === "pipeline");
+	if (covers) {
+		const commit = document.createElement("p");
+		commit.className = "risk-hold-note approval-commit";
+		commit.title = run.pinned_commit;
+		commit.textContent = covers;
+		host.appendChild(commit);
+	}
+	const lasts = approvalAgeText(run.approval_max_age_hours);
+	if (lasts) {
+		const age = document.createElement("p");
+		age.className = "risk-hold-note";
+		age.textContent = lasts;
+		host.appendChild(age);
+	}
 	const why = document.createElement("ul");
 	why.className = "risk-reasons";
 	// Both gradings' reasons, because the approver is deciding once and the two answer different

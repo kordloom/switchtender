@@ -28,7 +28,7 @@ const runColumns = `id, playbook, inventory, status, exit_code, error, created_a
 	dry_run_scans, hold_note, sealed_digests, policy_notes, inventory_check, initiator,
 	require_reason, inventory_snapshot, inventory_sealed, resolved_hosts, plan_sha256, plan_sealed,
 	image_digest, decision_id, decision_claim, approval_requested, account, spec_seal, result_seal,
-	paths_by_admin, pinned_by_gate`
+	paths_by_admin, pinned_by_gate, branch_tip, approval_age`
 
 // Save inserts or replaces the run identified by r.ID. The cancel flag merges with MAX so a
 // replace from a stale snapshot cannot erase a cancel another process just requested.
@@ -50,8 +50,8 @@ INSERT INTO runs
 	 dry_run_scans, hold_note, sealed_digests, policy_notes, inventory_check, initiator,
 	 require_reason, inventory_snapshot, inventory_sealed, resolved_hosts, plan_sha256, plan_sealed,
 	 image_digest, approval_requested, account, spec_seal, result_seal, paths_by_admin,
-	 pinned_by_gate)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	 pinned_by_gate, branch_tip, approval_age)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
 	playbook=excluded.playbook, inventory=excluded.inventory,
 	status=CASE WHEN runs.status IN ('parked', 'deciding') AND excluded.status='pending_approval'
@@ -99,7 +99,8 @@ ON CONFLICT(id) DO UPDATE SET
 	account=excluded.account,
 	spec_seal=COALESCE(NULLIF(excluded.spec_seal, ''), runs.spec_seal),
 	result_seal=COALESCE(NULLIF(excluded.result_seal, ''), runs.result_seal),
-	paths_by_admin=excluded.paths_by_admin, pinned_by_gate=excluded.pinned_by_gate`
+	paths_by_admin=excluded.paths_by_admin, pinned_by_gate=excluded.pinned_by_gate,
+	branch_tip=excluded.branch_tip, approval_age=excluded.approval_age`
 	// The sealed answers are written once, by the insert that created the run, and kept by every
 	// later save. A run decoded from JSON, which is how a relay worker and every API reader holds
 	// one, does not carry them, so a whole-row save from such a copy would otherwise erase the
@@ -134,7 +135,8 @@ ON CONFLICT(id) DO UPDATE SET
 		run.SnapshotColumn(r.InventorySnapshot), r.InventorySealed,
 		sqlutil.JSONStrings(r.ResolvedHosts), r.PlanSHA256, r.PlanSealed, r.ImageDigest,
 		sqlutil.BoolToInt(r.ApprovalRequested), r.Account, r.SpecSeal, r.ResultSeal,
-		sqlutil.BoolToInt(r.PathsByAdmin), sqlutil.BoolToInt(r.PinnedByGate),
+		sqlutil.BoolToInt(r.PathsByAdmin), sqlutil.BoolToInt(r.PinnedByGate), r.BranchTip,
+		run.ApprovalAgeColumn(r.ApprovalAge),
 	)
 	if err != nil {
 		if isCallbackConflict(err) {
@@ -494,6 +496,8 @@ func scanRun(s scanner) (*run.Run, error) {
 		policyNotes string
 		// inventoryCheck is the execution-time inventory cross-check, stored as JSON.
 		inventoryCheck string
+		// approvalAge is the approval age check a workflow step made, stored as JSON.
+		approvalAge string
 		// initiator is an agent-initiated run's identity evidence, stored as JSON.
 		initiator string
 		// snapshot is the record binding the run's inventory snapshot, stored as JSON.
@@ -519,7 +523,7 @@ func scanRun(s scanner) (*run.Run, error) {
 		&r.RequireReason, &snapshot, &r.InventorySealed, &resolvedHosts, &r.PlanSHA256,
 		&r.PlanSealed, &r.ImageDigest, &r.DecisionID, &r.DecisionClaim,
 		&approvalRequested, &r.Account, &r.SpecSeal, &r.ResultSeal, &pathsByAdmin,
-		&pinnedByGate); err != nil {
+		&pinnedByGate, &r.BranchTip, &approvalAge); err != nil {
 		return nil, err
 	}
 	r.ApprovalRequested = approvalRequested != 0
@@ -570,6 +574,9 @@ func scanRun(s scanner) (*run.Run, error) {
 		return nil, err
 	}
 	r.InventoryCheck = check
+	if r.ApprovalAge, err = run.ParseApprovalAgeColumn(approvalAge); err != nil {
+		return nil, err
+	}
 	set, err := unmarshalPolicySet(policySet)
 	if err != nil {
 		return nil, err
@@ -1298,12 +1305,13 @@ func (s *store) FinalizeRunning(ctx context.Context, id string, fin run.Finaliza
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE runs SET status=?, exit_code=?, error=?, image=?, commit_sha=?,
 pull_credential_id=?, outputs=?, warning=?, ended_at=?, claim_secret='', inventory_check=?,
-image_digest=?, resolved_hosts=?, result_seal=?, inventory_sealed='', plan_sealed=''
+image_digest=?, resolved_hosts=?, result_seal=?, branch_tip=?, approval_age=?, inventory_sealed='', plan_sealed=''
 WHERE id=? AND status=? AND (?='' OR claimed_by=?)`,
 		string(fin.Status), sqlutil.NullInt(fin.ExitCode), fin.Error, fin.Image,
 		fin.CommitSHA, fin.PullCredentialID, sqlutil.JSONMap(fin.Outputs), fin.Warning,
 		sqlutil.FormatTime(fin.EndedAt), run.CheckColumn(fin.InventoryCheck),
-		fin.ImageDigest, sqlutil.JSONStrings(fin.ResolvedHosts), fin.ResultSeal, id,
+		fin.ImageDigest, sqlutil.JSONStrings(fin.ResolvedHosts), fin.ResultSeal,
+		fin.BranchTip, run.ApprovalAgeColumn(fin.ApprovalAge), id,
 		string(run.StatusRunning), fin.Owner, fin.Owner)
 	if err != nil {
 		return false, fmt.Errorf("finalize running run: %w", err)

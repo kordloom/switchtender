@@ -115,6 +115,22 @@ function approvalStepEntry(step) {
 	paths.textContent = approvalStepPaths(step);
 	entry.appendChild(paths);
 
+	const covers = branchGapText(step.pinned_commit, step.branch_gap, true);
+	if (covers) {
+		const commit = document.createElement("p");
+		commit.className = "approval-step-paths approval-commit";
+		commit.title = step.pinned_commit;
+		commit.textContent = covers;
+		entry.appendChild(commit);
+	}
+	const lasts = approvalAgeText(step.approval_max_age_hours);
+	if (lasts) {
+		const age = document.createElement("p");
+		age.className = "approval-step-paths muted";
+		age.textContent = lasts;
+		entry.appendChild(age);
+	}
+
 	const admin = roleAtLeast("admin");
 	const ownRequest = !!step.require_distinct_approver && signedInAs(step.requested_by);
 	if (admin) {
@@ -157,6 +173,37 @@ function approvalStepEntry(step) {
 		}
 	}
 	return entry;
+}
+
+// branchGapText says which commit an approval covers, how far the branch has moved past it, and what
+// that means for the work it releases, or returns empty for work pinned to no commit. A workflow's
+// steps run the approved commit however far the branch has moved, while a run or a split approved on
+// its own refuses to start once it moved at all, so the two are told apart by workflow. A branch that
+// could not be read says so, since saying nothing would read as a branch that had not moved.
+function branchGapText(commit, gap, workflow) {
+	if (!commit) return "";
+	const lead = "Approving " + commit.slice(0, 12);
+	const state = gap ? gap.state : "";
+	const again = workflow ? "start the workflow again." : "submit it again.";
+	if (state === "current") return lead + ", the newest commit on the branch.";
+	if (state === "ahead") {
+		return lead + ", branch is " + gap.ahead + " ahead. " + (workflow
+			? "The steps run the approved commit, not the newer code."
+			: "The run will refuse to start because the branch moved, so " + again);
+	}
+	if (state === "gone") {
+		return lead + ", which is no longer on " + (gap.branch || "the project's default branch") + ". " +
+			(workflow ? "The steps" : "The run") + " will refuse to start, so " + again;
+	}
+	if (state === "unread") return lead + ". How far the branch has moved could not be read.";
+	return lead + ".";
+}
+
+// approvalAgeText says how long an approval of a workflow lasts, or returns empty when nothing limits
+// it. The hours run from the approval to the first step it releases, so the wait before the decision
+// is not counted and is not shown as running out.
+function approvalAgeText(hours) {
+	return hours ? "Runs if started within " + hours + "h of approval." : "";
 }
 
 // approvalStepPaths says what already ran and what each answer runs, in one sentence an approver

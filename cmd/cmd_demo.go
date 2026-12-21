@@ -510,6 +510,7 @@ func runDemo(cmd *cobra.Command, _ []string) error {
 			server.WithPolicies(bundle.Policies()),
 			server.WithUsers(bundle.Users()),
 			server.WithApprover(disp),
+			server.WithBranchGaps(disp),
 			server.WithDecisions(bundle.Decisions()),
 			server.WithDocs(docsFS),
 			server.WithReadOnly(true), server.WithDemo(true)).Handler(),

@@ -972,7 +972,7 @@ func (d *Dispatcher) finalize(r *run.Run, status run.Status, exitCode *int, fail
 		CommitSHA: r.CommitSHA, PullCredentialID: r.PullCredentialID,
 		Outputs: r.Outputs, Warning: r.Warning, InventoryCheck: r.InventoryCheck,
 		ImageDigest: r.ImageDigest, ResolvedHosts: r.ResolvedHosts, ResultSeal: seal,
-		EndedAt: d.now(),
+		BranchTip: r.BranchTip, ApprovalAge: r.ApprovalAge, EndedAt: d.now(),
 	}
 	stored, recorded, err := d.recordTerminal(r, fin)
 	if err != nil {

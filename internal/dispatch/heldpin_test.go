@@ -132,22 +132,17 @@ func TestEveryHeldSubmissionPinsItsCommit(t *testing.T) {
 }
 
 // TestAnApprovedPipelineRunsOnlyTheCommitItWasHeldAt follows a held pipeline through its approval.
-// If nothing was pushed in between, the step runs the commit the approver saw. If the branch moved,
-// the step refuses and nothing executes, which is the same answer a single held run gives.
+// The step runs the commit the approver saw, whether or not something was pushed in between.
 func TestAnApprovedPipelineRunsOnlyTheCommitItWasHeldAt(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		// Moved reports whether a commit lands on the branch between the hold and the approval.
 		Moved bool
-		// WantStatus is how the approved pipeline must finish.
-		WantStatus run.Status
-		// WantExecutions is how many times the runner may have run.
-		WantExecutions int64
 	}{{ // Test 0: Nothing moved, so the step runs the commit the approver saw.
-		Moved: false, WantStatus: run.StatusSucceeded, WantExecutions: 1,
-	}, { // Test 1: The branch moved, so the step refuses rather than run code nobody judged.
-		Moved: true, WantStatus: run.StatusFailed, WantExecutions: 0,
+		Moved: false,
+	}, { // Test 1: The branch moved, and the step still runs the commit the approver saw.
+		Moved: true,
 	}}
 
 	for testNum, test := range tests {
@@ -173,7 +168,7 @@ func TestAnApprovedPipelineRunsOnlyTheCommitItWasHeldAt(t *testing.T) {
 			if _, err := f.D.Approve(ctx, held.ID, decider("reviewer", "session")); err != nil {
 				t.Fatalf("Approve() error = %v", err)
 			}
-			dispatchtest.WaitForStatus(t, f.Store, held.ID, test.WantStatus)
+			dispatchtest.WaitForStatus(t, f.Store, held.ID, run.StatusSucceeded)
 
 			steps, err := f.Store.Steps(ctx, held.ID)
 			if err != nil {
@@ -186,12 +181,11 @@ func TestAnApprovedPipelineRunsOnlyTheCommitItWasHeldAt(t *testing.T) {
 				t.Errorf("step PinnedCommit = %q, want the pipeline's %q", steps[0].PinnedCommit,
 					f.Head)
 			}
-			if test.Moved && !strings.Contains(steps[0].Error, "approved against commit") {
-				t.Errorf("step error = %q, want it to name the commit it was approved against",
-					steps[0].Error)
+			if steps[0].CommitSHA != f.Head {
+				t.Errorf("step CommitSHA = %q, want the approved commit %q", steps[0].CommitSHA, f.Head)
 			}
-			if got := f.Runner.executions.Load(); got != test.WantExecutions {
-				t.Errorf("the runner ran %d times, want %d", got, test.WantExecutions)
+			if got := f.Runner.executions.Load(); got != 1 {
+				t.Errorf("the runner ran %d times, want 1", got)
 			}
 		})
 	}

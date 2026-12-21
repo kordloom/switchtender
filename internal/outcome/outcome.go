@@ -168,6 +168,27 @@ type RecordChild struct {
 	// row carries a result seal, which only a process holding the binding key writes, so a
 	// coordinator finished before seals existed rebuilds to the bytes the chain committed for it.
 	OutputsDigest string `json:"outputs_digest,omitempty"`
+	// PinnedCommit is the commit an approved workflow's step was held to, and BranchTip the commit the
+	// project's branch held when the step synced, so a reader sees whether newer code was left out.
+	// The tip is present only on a step that recorded one, and the pin only beside a tip or an
+	// approval age, so a coordinator finished before either was recorded rebuilds to the bytes the
+	// chain committed for it.
+	PinnedCommit string `json:"pinned_commit,omitempty"`
+	BranchTip    string `json:"branch_tip,omitempty"`
+	// ApprovalAge is the approval age check the step made, present only on the first step an approval
+	// released.
+	ApprovalAge *RecordApprovalAge `json:"approval_age,omitempty"`
+}
+
+// RecordApprovalAge is the approval age check of a workflow step as an outcome discloses it: the
+// time the approval was given, the time the step started, and the limit between them.
+type RecordApprovalAge struct {
+	// ApprovedAt is when the approval that released the step was given.
+	ApprovedAt time.Time `json:"approved_at"`
+	// StartedAt is when the step started, which is what the approval's age was counted to.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	// LimitHours is the project's limit when the step started, in hours.
+	LimitHours int `json:"limit_hours"`
 }
 
 // RecordHost is one host's result in a run, the counts an auditor reads.
@@ -436,10 +457,20 @@ func childRecords(ctx context.Context, store run.Store, r *run.Run) ([]RecordChi
 				return nil, err
 			}
 		}
+		var pinned string
+		if c.BranchTip != "" || c.ApprovalAge != nil {
+			pinned = c.PinnedCommit
+		}
+		var age *RecordApprovalAge
+		if c.ApprovalAge != nil {
+			age = &RecordApprovalAge{ApprovedAt: c.ApprovalAge.ApprovedAt.UTC(),
+				StartedAt: utcOrNil(c.StartedAt), LimitHours: c.ApprovalAge.LimitHours}
+		}
 		out = append(out, RecordChild{
 			RunID: c.ID, Name: c.StepName, Index: index, Attempt: c.Attempt,
 			Status: string(c.Status), ExitCode: c.ExitCode, LogSHA256: logSHA,
 			SpecDigest: specDigest, OutputsDigest: outputsDigest,
+			PinnedCommit: pinned, BranchTip: c.BranchTip, ApprovalAge: age,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

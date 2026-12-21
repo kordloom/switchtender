@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/kordloom/switchtender/internal/policy"
+	"github.com/kordloom/switchtender/internal/project"
 	"github.com/kordloom/switchtender/internal/run"
 	"github.com/kordloom/switchtender/internal/schedule"
 )
@@ -117,6 +118,15 @@ type Approval struct {
 	HeldBy string `json:"held_by,omitempty"`
 	// ProposedFrom names the plan a held apply was proposed from, empty for any other run.
 	ProposedFrom string `json:"proposed_from,omitempty"`
+	// PinnedCommit is the commit an approval covers, empty for work that draws from no project.
+	PinnedCommit string `json:"pinned_commit,omitempty"`
+	// BranchGap is how far the project's branch has moved past PinnedCommit. An evaluation leaves it
+	// nil, since reading it fetches the project, and whoever shows the approval fills it in.
+	BranchGap *project.BranchGap `json:"branch_gap,omitempty"`
+	// ApprovalMaxAgeHours is how many hours after an approval the first workflow step it releases may
+	// still start, absent for a run and when the project sets no limit. Whoever shows the approval
+	// fills it in, as with BranchGap.
+	ApprovalMaxAgeHours int `json:"approval_max_age_hours,omitempty"`
 	// Approvers says who can decide it.
 	Approvers Approvers `json:"approvers"`
 	// OnApprove says what an approval runs next.
@@ -196,6 +206,17 @@ type Item struct {
 	Run *run.Run `json:"-"`
 	// Schedule is the schedule a schedule item is about.
 	Schedule *schedule.Schedule `json:"-"`
+}
+
+// Approvals returns the approvals the item waits on, its main blocker's first.
+func (it Item) Approvals() []*Approval {
+	var out []*Approval
+	for _, c := range append([]Condition{it.Main}, it.Badges...) {
+		if c.Approval != nil {
+			out = append(out, c.Approval)
+		}
+	}
+	return out
 }
 
 // Counts are how many items each main blocker stops.
@@ -598,7 +619,7 @@ func (e *eval) heldRun(r *run.Run) Condition {
 	approvers := e.approvers(r)
 	ap := &Approval{
 		Scope: ScopeRun, DecisionID: r.ID, HeldBy: r.HeldByPolicy, ProposedFrom: r.ProposedFrom,
-		Approvers: approvers,
+		PinnedCommit: r.PinnedCommit, Approvers: approvers,
 	}
 	switch r.Kind {
 	case run.KindPipeline:
@@ -672,7 +693,7 @@ func (e *eval) stepApproval(parent, node *run.Run) Condition {
 	}
 	ap := &Approval{
 		Scope: ScopeWorkflowStep, WorkflowState: state, DecisionID: node.ID, Step: node.StepName,
-		Approvers: approvers,
+		PinnedCommit: parent.PinnedCommit, Approvers: approvers,
 	}
 	if node.StepIndex != nil && *node.StepIndex >= 0 && *node.StepIndex < len(parent.Steps) {
 		ap.Description = parent.Steps[*node.StepIndex].Description

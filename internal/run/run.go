@@ -318,14 +318,24 @@ type Run struct {
 	// rule graded by reading its playbook or configuration, pinned to the commit the gate read.
 	// Releasing different code would be a substitution nothing in the record shows. The executor
 	// compares it against what the project sync produced and refuses a mismatch. A run only a rule
-	// graded executes this commit even after the branch moves on, and is refused once the commit has
-	// left the branch. Any other pinned run is refused once the branch holds another commit. Empty on
+	// graded, and a step of a workflow an approval covers, execute this commit even after the branch
+	// moves on, and are refused once the commit has left the branch. Any other pinned run is refused
+	// once the branch holds another commit. Empty on
 	// a run no approval and no such rule judged, which runs whatever the branch holds.
 	PinnedCommit string `json:"pinned_commit,omitempty"`
 	// PinnedByGate reports that PinnedCommit was set only by the gate grading this run, and that no
 	// approval, plan, or review binds it. A rerun or relaunch drops such a pin, so it is graded and
 	// pinned again at the commit the branch holds then. A pin an approval binds is carried.
 	PinnedByGate bool `json:"pinned_by_gate,omitempty"`
+	// BranchTip is the commit the project's branch held when a step of an approved workflow synced,
+	// stamped beside CommitSHA. The step runs PinnedCommit however far the branch has moved, so the
+	// two together say whether newer code was left out, and a step refused because the branch no
+	// longer holds its commit says what the branch held instead. Empty on every other run.
+	BranchTip string `json:"branch_tip,omitempty"`
+	// ApprovalAge records the approval age check made when this step was the first its approval
+	// released, whether the step passed it or was refused. Nil on a step no approval released, on one
+	// that followed a step that had already used the approval, and under a project with no limit.
+	ApprovalAge *ApprovalAge `json:"approval_age,omitempty"`
 	// GitRef is the git reference the project sync fetches this run's commit from instead of the
 	// project's branch, such as refs/pull/12/head for a GitHub pull request or
 	// refs/merge-requests/12/head for a GitLab merge request. It is how a review plan runs the
@@ -760,6 +770,7 @@ func (r *Run) Clone() *Run {
 	out.DryRunScans = cloneScans(r.DryRunScans)
 	out.PolicyNotes = append([]string(nil), r.PolicyNotes...)
 	out.InventoryCheck = r.InventoryCheck.Clone()
+	out.ApprovalAge = r.ApprovalAge.Clone()
 	out.InventorySnapshot = r.InventorySnapshot.Clone()
 	out.ResolvedHosts = slices.Clone(r.ResolvedHosts)
 	out.Initiator = r.Initiator.Clone()

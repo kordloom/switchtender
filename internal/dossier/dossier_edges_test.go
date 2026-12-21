@@ -768,7 +768,8 @@ func TestRunMetaRecordsTheControlsAChangeReviewAsksAbout(t *testing.T) {
 		Command: "unused", Inventory: "prod.ini", InventoryID: "inv_1", ProjectID: "prj_1",
 		CommitSHA: "cafebabe", DryRun: true, ShardCount: &shards, Queue: "eu-west",
 		Image: "registry/exec:1", HeldByPolicy: "prod holds", RequireDistinctApprover: true,
-		PinnedCommit: "deadbeef",
+		PinnedCommit: "deadbeef", BranchTip: "cafef00d",
+		ApprovalAge: &run.ApprovalAge{ApprovedAt: started.Add(-time.Hour), LimitHours: 24},
 		PolicySet: &run.PolicySet{Digest: "0123456789abcdef", Count: 2,
 			Rules: []string{"hold prod", "hold high risk"}},
 		Risk:  &run.Risk{Level: run.RiskHigh, Reasons: []string{"touches prod"}},
@@ -804,10 +805,14 @@ func TestRunMetaRecordsTheControlsAChangeReviewAsksAbout(t *testing.T) {
 		{Key: "Source", WantValue: "template tpl_web"}, // Test 8.
 		{Key: "Labels", WantValue: "alpha=2, zulu=1"},  // Test 9: Sorted, so two generations
 		// of one dossier differ only where the facts differ.
-		{Key: "Duration", WantValue: "1m30s"},       // Test 10.
-		{Key: "Exit code", WantValue: "3"},          // Test 11.
-		{Key: "Error", WantValue: "task failed"},    // Test 12.
-		{Key: "Warning", WantValue: "host skipped"}, // Test 13.
+		{Key: "Duration", WantValue: "1m30s"},          // Test 10.
+		{Key: "Exit code", WantValue: "3"},             // Test 11.
+		{Key: "Error", WantValue: "task failed"},       // Test 12.
+		{Key: "Warning", WantValue: "host skipped"},    // Test 13.
+		{Key: "Branch at sync", WantValue: "cafef00d"}, // Test 14: What the branch held instead.
+		{Key: "Approval given", // Test 15: How old the approval was when the run started.
+			WantValue: started.Add(-time.Hour).UTC().Format(time.RFC3339)},
+		{Key: "Approval age limit", WantValue: "24h"}, // Test 16.
 	}
 	for testNum, test := range tests {
 		t.Run(fmt.Sprintf("test %d %s", testNum, test.Key), func(t *testing.T) {

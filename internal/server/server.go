@@ -82,6 +82,12 @@ type Approver interface {
 	Reject(ctx context.Context, id, reason string, by outcome.Decider) (*run.Run, error)
 }
 
+// BranchGapReader says, by run id, how far each run's branch has moved past the commit the run is
+// pinned to, and leaves out a run pinned to nothing. The dispatcher satisfies it.
+type BranchGapReader interface {
+	BranchGaps(ctx context.Context, runs ...*run.Run) map[string]project.BranchGap
+}
+
 // Option configures a Server.
 type Option func(*Server)
 
@@ -141,6 +147,12 @@ func WithRetrier(r Retrier) Option {
 // WithApprover enables the run approval endpoints backed by a.
 func WithApprover(a Approver) Option {
 	return func(srv *Server) { srv.approver = a }
+}
+
+// WithBranchGaps shows an approver, through g, how far the branch has moved past the commit an
+// approval covers.
+func WithBranchGaps(g BranchGapReader) Option {
+	return func(srv *Server) { srv.branchGaps = g }
 }
 
 // WithDecisions serves decision records from store: the reasons approvers gave, their corrections
@@ -468,6 +480,8 @@ type Server struct {
 	federation *federation.Issuer
 	// sealer encrypts credential secrets.
 	sealer *credential.Sealer
+	// branchGaps reads how far a branch has moved past a pinned commit, nil when that is not shown.
+	branchGaps BranchGapReader
 	// syncer browses project checkouts for the file endpoints when configured.
 	syncer *project.Syncer
 	// projects backs the project endpoints when configured.
@@ -792,7 +806,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /v1/runs/{id}/rerun", rerunRunHandler(s.store, s.submitter, authz, s.log))
 	mux.Handle("POST /v1/runs/{id}/approve", approveRunHandler(s.approver, s.store, authz, s.log))
 	mux.Handle("POST /v1/runs/{id}/reject", rejectRunHandler(s.approver, s.store, authz, s.log))
-	mux.Handle("GET /v1/approvals", approvalsHandler(s.store, authz, s.log))
+	mux.Handle("GET /v1/approvals", approvalsHandler(s.store, s.approvalFacts(), authz, s.log))
 	mux.Handle("GET /v1/runs/{id}/decisions", runDecisionsHandler(s.store, s.decisions, authz, s.log))
 	mux.Handle("POST /v1/runs/{id}/decisions/{decision}/corrections",
 		addCorrectionHandler(s.store, s.approver, authz, s.log))
@@ -800,7 +814,7 @@ func (s *Server) Handler() http.Handler {
 		redactReasonHandler(s.store, s.approver, authz, s.log))
 	mux.Handle("GET /v1/runs", listRunsHandler(s.store, authz, s.log))
 	mux.Handle("GET /v1/runs/{id}",
-		getRunHandler(s.store, s.checkouts(), authz, s.log, s.reviewStore))
+		getRunHandler(s.store, s.checkouts(), authz, s.log, s.reviewStore, s.approvalFacts()))
 	mux.Handle("GET /v1/runs/{id}/compare", runCompareHandler(s.store, authz, s.log))
 	mux.Handle("GET /v1/runs/{id}/shards", runShardsHandler(s.store, authz, s.log))
 	mux.Handle("GET /v1/runs/{id}/steps", runStepsHandler(s.store, authz, s.log))
@@ -829,7 +843,7 @@ func (s *Server) Handler() http.Handler {
 		s.canSign, s.runFiles, ansibleCoreOf(s.previewer), s.log,
 		notificationDoctor(s.notifications, s.notificationObjects(), s.log), s.attentionCheck,
 		runExecutionCheck(s.runExecution)))
-	mux.Handle("GET /v1/attention", attentionHandler(s.attention, authz, s.log))
+	mux.Handle("GET /v1/attention", attentionHandler(s.attention, s.approvalFacts(), authz, s.log))
 	mux.Handle("POST /v1/schedules", createScheduleHandler(s.schedules, s.templates, authz, s.log))
 	mux.Handle("GET /v1/schedules", listSchedulesHandler(s.schedules, authz, s.log))
 	mux.Handle("GET /v1/schedules/{id}", getScheduleHandler(s.schedules, authz, s.log))

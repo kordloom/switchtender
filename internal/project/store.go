@@ -23,8 +23,7 @@ func NewMemStore() Store {
 func (m *memStore) Save(_ context.Context, p *Project) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	cp := *p
-	m.projects[p.ID] = &cp
+	m.projects[p.ID] = p.clone()
 	return nil
 }
 
@@ -37,9 +36,9 @@ func (m *memStore) Update(_ context.Context, p *Project) error {
 	if !ok {
 		return ErrNotFound
 	}
-	cp := *p
+	cp := p.clone()
 	cp.CreatedAt = existing.CreatedAt
-	m.projects[p.ID] = &cp
+	m.projects[p.ID] = cp
 	return nil
 }
 
@@ -51,8 +50,7 @@ func (m *memStore) Get(_ context.Context, id string) (*Project, error) {
 	if !ok {
 		return nil, ErrNotFound
 	}
-	cp := *p
-	return &cp, nil
+	return p.clone(), nil
 }
 
 // List returns all projects ordered by creation time, oldest first.
@@ -61,8 +59,7 @@ func (m *memStore) List(_ context.Context) ([]*Project, error) {
 	defer m.mu.RUnlock()
 	out := make([]*Project, 0, len(m.projects))
 	for _, p := range m.projects {
-		cp := *p
-		out = append(out, &cp)
+		out = append(out, p.clone())
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {

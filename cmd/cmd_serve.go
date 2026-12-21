@@ -2110,6 +2110,7 @@ func runServe(cmd *cobra.Command, _ []string) error {
 		server.WithRunFiles(runFiles.Source, runFilesReport),
 		server.WithRunExecution(serveAllowContainerEE, serveDefaultImage),
 		server.WithCanceler(disp), server.WithRetrier(disp), server.WithApprover(disp),
+		server.WithBranchGaps(disp),
 		server.WithDecisions(bundle.Decisions()),
 		// Relay workers hold no notification channels, so the control node announces for them.
 		server.WithAnnouncer(disp),

@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -954,6 +955,17 @@ func printOutcome(out io.Writer, body []byte) {
 			attempt = fmt.Sprintf(" attempt %d", c.Attempt)
 		}
 		fmt.Fprintf(out, "  child %-15s %s (exit %s, run %s%s)\n", name, c.Status, exit, c.RunID, attempt)
+		if c.BranchTip != "" {
+			fmt.Fprintf(out, "    pinned to %s, branch at %s\n", c.PinnedCommit, c.BranchTip)
+		}
+		if a := c.ApprovalAge; a != nil {
+			started := "unknown"
+			if a.StartedAt != nil {
+				started = a.StartedAt.Format(time.RFC3339)
+			}
+			fmt.Fprintf(out, "    approved %s, started %s, limit %dh, pinned to %s\n",
+				a.ApprovedAt.Format(time.RFC3339), started, a.LimitHours, c.PinnedCommit)
+		}
 	}
 	fmt.Fprintf(out, "  log sha256     %s\n", rec.LogSHA256)
 }

@@ -53,6 +53,7 @@ func (r *Run) Sanitize() {
 	r.PolicyNotes = util.SafeTexts(r.PolicyNotes)
 	r.ResolvedHosts = util.SafeTexts(r.ResolvedHosts)
 	r.ImageDigest = util.SafeText(r.ImageDigest)
+	r.BranchTip = util.SafeText(r.BranchTip)
 	if s := r.InventorySnapshot; s != nil {
 		s.Hosts = util.SafeTexts(s.Hosts)
 		s.DynamicReason = util.SafeText(s.DynamicReason)
@@ -119,6 +120,7 @@ func (f *Finalization) SanitizeText() {
 	f.Warning = util.SafeText(f.Warning)
 	f.Image = util.SafeText(f.Image)
 	f.ImageDigest = util.SafeText(f.ImageDigest)
+	f.BranchTip = util.SafeText(f.BranchTip)
 	f.ResolvedHosts = util.SafeTexts(f.ResolvedHosts)
 	f.Outputs = util.SafeAnyMap(f.Outputs)
 	if f.ExitCode != nil {

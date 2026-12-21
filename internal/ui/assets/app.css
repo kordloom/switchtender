@@ -572,7 +572,11 @@ a.tick:hover { transform: scaleY(1.18); box-shadow: 0 0 0 2px var(--surface), 0 
 .field-hint { font-weight: 400; text-transform: none; letter-spacing: normal; font-size: 12px; color: var(--muted); }
 textarea.input { resize: vertical; font-size: 12.5px; }
 select.input[multiple] { padding: 4px; }
-@media (max-width: 900px) { .launch-grid { grid-template-columns: 1fr; } }
+/* Top-aligned, so the hint under the approval age limit does not push the field beside it down. The
+   limit takes two columns to keep its label on one line. */
+#project-form { align-items: start; }
+.field-span { grid-column: span 2; }
+@media (max-width: 900px) { .launch-grid { grid-template-columns: 1fr; } .field-span { grid-column: auto; } }
 
 .alt-auth { margin-top: 18px; }
 .alt-auth summary { cursor: pointer; font-size: 13px; }

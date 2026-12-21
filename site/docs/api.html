@@ -202,7 +202,7 @@ either licensed or absent.</li>
 <tr>
 <td>GET</td>
 <td><code>/v1/approvals</code></td>
-<td>Workflow approval steps waiting for a decision: the workflow, the step and its description, the steps it waited behind, what each answer runs, when it times out, and the <code>state_digest</code> to decide against. Viewer role.</td>
+<td>Workflow approval steps waiting for a decision: the workflow, the step and its description, the steps it waited behind, what each answer runs, when it times out, how long an approval lasts, and the <code>state_digest</code> to decide against. Viewer role.</td>
 </tr>
 <tr>
 <td>GET</td>
@@ -1132,6 +1132,16 @@ store the inventory and name it with <code>inventory_id</code>.</p>
 <p>A schedule and a webhook fire with nobody present to ask, which is why the rule is asked when they
 are saved. One an admin saved keeps firing. A single run that names a path, a split of a stored
 inventory, and a workflow step, which cannot split, are open to an operator as before.</p>
+<h2 id="approval-age-limit">Approval age limit</h2>
+<p>A project takes <code>approval_max_age_hours</code>, how many hours after an approval the first workflow step it
+releases may still start. <code>POST</code> and <code>PUT</code> on <code>/v1/projects</code> accept a whole number from 0 through
+87600, where 0 sets no limit, and answer <code>400</code> for anything else. A project that never set it has a
+limit of 24 hours and is listed without the field. A <code>PUT</code> that leaves the field out keeps the stored
+limit.</p>
+<p>What an approver reads about a waiting workflow carries the limit in force as
+<code>approval_max_age_hours</code>: each step in <code>GET /v1/approvals</code>, the workflow's own <code>GET /v1/runs/{id}</code>,
+and <code>approval</code> in <code>GET /v1/attention</code>. It is absent when there is no limit. <a href="/docs/concepts#approval-steps-in-a-workflow">How long an approval
+lasts</a> describes what the limit counts.</p>
 <h2 id="execution-images">Execution images</h2>
 <p>A run, a project, and a template take <code>image</code>, the container image the run executes inside, and
 <code>pull_credential_id</code>, the login that image is pulled with. The pull credential must be a

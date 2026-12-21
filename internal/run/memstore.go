@@ -1026,6 +1026,8 @@ func (m *memStore) FinalizeRunning(_ context.Context, id string, fin Finalizatio
 	r.Warning = fin.Warning
 	r.ImageDigest = fin.ImageDigest
 	r.ResolvedHosts = slices.Clone(fin.ResolvedHosts)
+	r.BranchTip = fin.BranchTip
+	r.ApprovalAge = fin.ApprovalAge.Clone()
 	r.ResultSeal = fin.ResultSeal
 	r.EndedAt = &ended
 	// The run's sealed material is wiped by the write that ends it.
