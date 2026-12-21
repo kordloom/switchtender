@@ -317,8 +317,10 @@ type Run struct {
 	// approver read, any git-backed run held for approval, pinned when it is held, and any run a
 	// rule graded by reading its playbook or configuration, pinned to the commit the gate read.
 	// Releasing different code would be a substitution nothing in the record shows. The executor
-	// compares it against what the project sync produced and refuses a mismatch. Empty on a run no
-	// approval and no such rule judged, which runs whatever the branch holds.
+	// compares it against what the project sync produced and refuses a mismatch. A run only a rule
+	// graded executes this commit even after the branch moves on, and is refused once the commit has
+	// left the branch. Any other pinned run is refused once the branch holds another commit. Empty on
+	// a run no approval and no such rule judged, which runs whatever the branch holds.
 	PinnedCommit string `json:"pinned_commit,omitempty"`
 	// PinnedByGate reports that PinnedCommit was set only by the gate grading this run, and that no
 	// approval, plan, or review binds it. A rerun or relaunch drops such a pin, so it is graded and

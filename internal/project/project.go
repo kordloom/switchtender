@@ -22,6 +22,9 @@ var (
 	// ErrBadRef is returned when a git reference a run asks to fetch is not a full, well-formed
 	// reference name.
 	ErrBadRef = errors.New("invalid git reference")
+	// ErrCommitNotOnBranch is returned when a commit a run asks for by hash cannot be reached from the
+	// tip of its project's branch, whether or not a copy of it is still on this machine.
+	ErrCommitNotOnBranch = errors.New("commit is not on the project's branch")
 )
 
 // Project is one git-sourced playbook repository.

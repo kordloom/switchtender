@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"go.uber.org/zap"
@@ -66,12 +67,19 @@ func (d *Dispatcher) resolveProject(ctx context.Context, r *run.Run, spec *round
 
 	// A run naming a ref executes the commit that ref holds rather than the branch tip. That is how a
 	// review plan runs a pull request's head, which sits on no branch the project tracks. The pin it
-	// always carries is enforced below exactly as for any pinned run.
+	// always carries is enforced below exactly as for any pinned run. A run pinned only by the rules
+	// executes the commit they graded, wherever the branch has moved to since.
 	var wt *project.Worktree
-	if r.GitRef != "" {
+	switch {
+	case r.GitRef != "":
 		wt, err = d.syncer.SyncRef(p, sshKey, r.GitRef)
-	} else {
+	case r.PinnedByGate && r.PinnedCommit != "":
+		wt, err = d.syncGraded(p, sshKey, r)
+	default:
 		wt, err = d.syncer.Sync(p, sshKey)
+	}
+	if errors.Is(err, ErrGradedCommitGone) {
+		return cleanup, err
 	}
 	if err != nil {
 		return cleanup, fmt.Errorf("sync project %s: %w", p.Name, err)
@@ -112,6 +120,26 @@ func (d *Dispatcher) resolveProject(ctx context.Context, r *run.Run, spec *round
 	// when the run was submitted, so the image an approval covers is the image the run executes in,
 	// and a project whose image changed since cannot move an approved run into another container.
 	return cleanup, nil
+}
+
+// syncGraded checks out the commit the rules graded r at, which the branch may since have moved
+// past. A commit that has left the branch is refused, since a force push is often how bad code is
+// removed.
+func (d *Dispatcher) syncGraded(p *project.Project, sshKey string, r *run.Run) (*project.Worktree, error) {
+	wt, tip, err := d.syncer.SyncCommit(p, sshKey, r.PinnedCommit)
+	if errors.Is(err, project.ErrCommitNotOnBranch) {
+		return nil, fmt.Errorf("%w: the rules graded this run at commit %s, which is no longer on the "+
+			"project's branch: submit it again to grade the current commit", ErrGradedCommitGone,
+			r.PinnedCommit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if tip != wt.SHA {
+		d.log.Info("dispatch: branch moved since the run was graded: executing the graded commit",
+			zap.String("run_id", r.ID), zap.String("commit", wt.SHA), zap.String("tip", tip))
+	}
+	return wt, nil
 }
 
 // bindHeldRun binds a run an approval stands in front of to what that approval is shown. A run that
@@ -362,7 +390,8 @@ func (d *Dispatcher) projectKey(ctx context.Context, p *project.Project) (string
 // Each unit graded on a fetched branch is pinned to the commit the fetch returned, so the grade and
 // the execution are of one commit. Unpinned, a run nobody held was graded on one commit and claimed
 // later by a sync of the branch, which could hold a push that landed in between and run code no
-// rule read. Pinned, the scan reads that commit by hash and the claim refuses any other. A unit no
+// rule read. Pinned, the scan reads that commit by hash and the claim checks out that commit, even
+// when the branch has moved on, as long as the branch still holds it. See syncGraded. A unit no
 // rule grades by content is left unpinned and runs whatever the branch holds when it is claimed.
 func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run) error {
 	if d.projects == nil || d.syncer == nil {

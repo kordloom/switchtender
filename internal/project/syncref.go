@@ -63,6 +63,13 @@ func (s *Syncer) SyncRef(p *Project, sshKey, ref string) (*Worktree, error) {
 		return nil, err
 	}
 
+	return s.commitWorktree(p, commit)
+}
+
+// commitWorktree writes commit into a new run directory, installs the dependencies that commit
+// declares there when the project asks for that, and returns it as a Worktree. The canonical
+// checkout is only read. The caller holds the project's lock.
+func (s *Syncer) commitWorktree(p *Project, commit *object.Commit) (*Worktree, error) {
 	runDir, cleanup, err := s.newRunCheckout(p.ID)
 	if err != nil {
 		return nil, err
@@ -111,7 +118,7 @@ func (s *Syncer) FetchRef(p *Project, sshKey, ref string) (string, error) {
 // install is set, fetches ref onto fetchedRef, and returns the commit it points at. The caller
 // holds the project's lock and has validated the URL and ref.
 func (s *Syncer) fetchRefLocked(p *Project, sshKey, ref string, install bool) (*object.Commit, error) {
-	canonical, _, _, _, err := s.update(p, sshKey, install)
+	canonical, _, err := s.update(p, sshKey, install)
 	if err != nil {
 		return nil, err
 	}

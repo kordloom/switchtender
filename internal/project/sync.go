@@ -180,11 +180,23 @@ func (s *Syncer) Sync(p *Project, sshKey string) (*Worktree, error) {
 	l.Lock()
 	defer l.Unlock()
 
-	canonical, sha, wantRoles, wantCollections, err := s.update(p, sshKey, true)
+	canonical, sha, err := s.update(p, sshKey, false)
 	if err != nil {
 		return nil, err
 	}
+	return s.canonicalWorktree(p, canonical, sha)
+}
 
+// canonicalWorktree installs the dependencies of the canonical checkout, which sits on sha, when the
+// project asks for that, and returns a private copy of it. The caller holds the project's lock.
+func (s *Syncer) canonicalWorktree(p *Project, canonical, sha string) (*Worktree, error) {
+	var wantRoles, wantCollections bool
+	if p.InstallDeps {
+		var err error
+		if wantRoles, wantCollections, err = s.installGalaxy(canonical); err != nil {
+			return nil, err
+		}
+	}
 	// Copy the canonical checkout to a private directory while the lock is held, so the copy is a
 	// consistent snapshot of this exact commit. The run executes from the copy, so the next sync,
 	// which resets the canonical checkout, cannot reach it. The galaxy dependencies were installed
@@ -214,20 +226,18 @@ func (s *Syncer) Fetch(p *Project, sshKey string) (string, error) {
 	l := s.lock(p.ID)
 	l.Lock()
 	defer l.Unlock()
-	_, sha, _, _, err := s.update(p, sshKey, false)
+	_, sha, err := s.update(p, sshKey, false)
 	return sha, err
 }
 
 // update brings the canonical checkout of p up to date with its remote, cloning it when there is
 // none or the one there no longer matches the project, installs its dependencies when install is
-// set and the project asks for that, and returns the checkout's path, the commit it sits on, and
-// which kinds of dependency were installed. Only a sync for a run being executed installs. The
-// caller holds the project's lock.
-func (s *Syncer) update(p *Project, sshKey string, install bool) (canonical, sha string, wantRoles,
-	wantCollections bool, err error) {
+// set and the project asks for that, and returns the checkout's path and the commit it sits on. Only
+// a sync for a run being executed installs. The caller holds the project's lock.
+func (s *Syncer) update(p *Project, sshKey string, install bool) (canonical, sha string, err error) {
 	auth, err := authFor(sshKey)
 	if err != nil {
-		return "", "", false, false, err
+		return "", "", err
 	}
 	canonical = filepath.Join(s.cacheDir, p.ID)
 
@@ -240,7 +250,7 @@ func (s *Syncer) update(p *Project, sshKey string, install bool) (canonical, sha
 	// is rare, and it is correct for a moved remote and a switched branch alike.
 	if err == nil && !matchesProject(repo, p) {
 		if rmErr := os.RemoveAll(canonical); rmErr != nil {
-			return "", "", false, false, fmt.Errorf("discard stale checkout: %w", rmErr)
+			return "", "", fmt.Errorf("discard stale checkout: %w", rmErr)
 		}
 		err = git.ErrRepositoryNotExists
 	}
@@ -249,7 +259,7 @@ func (s *Syncer) update(p *Project, sshKey string, install bool) (canonical, sha
 			URL: p.RepoURL, Auth: auth, ReferenceName: branchRef(p.Branch), SingleBranch: true,
 		})
 		if err != nil {
-			return "", "", false, false, fmt.Errorf("clone %s: %w", redactRepoURL(p.RepoURL), err)
+			return "", "", fmt.Errorf("clone %s: %w", redactRepoURL(p.RepoURL), err)
 		}
 		// A clone that pinned no branch is left tracking the branch it landed on, so the update path
 		// finds it. The checkout is discarded when that fails, because a checkout the next sync
@@ -258,28 +268,27 @@ func (s *Syncer) update(p *Project, sshKey string, install bool) (canonical, sha
 		if p.Branch == "" {
 			if err := trackClonedBranch(repo); err != nil {
 				_ = os.RemoveAll(canonical)
-				return "", "", false, false, err
+				return "", "", err
 			}
 		}
 	} else {
 		if err := fetchAndReset(repo, p, auth); err != nil {
-			return "", "", false, false, err
+			return "", "", err
 		}
 	}
 
 	head, err := repo.Head()
 	if err != nil {
-		return "", "", false, false, fmt.Errorf("resolve head: %w", err)
+		return "", "", fmt.Errorf("resolve head: %w", err)
 	}
 	sha = head.Hash().String()
 
 	if install && p.InstallDeps {
-		wantRoles, wantCollections, err = s.installGalaxy(canonical)
-		if err != nil {
-			return "", "", false, false, err
+		if _, _, err = s.installGalaxy(canonical); err != nil {
+			return "", "", err
 		}
 	}
-	return canonical, sha, wantRoles, wantCollections, nil
+	return canonical, sha, nil
 }
 
 // isolate copies a project's canonical checkout to a fresh per-run directory and returns its path

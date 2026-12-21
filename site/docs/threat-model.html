@@ -407,10 +407,12 @@ the grade: a role or include whose name is only computed at run time, one that l
 project, and a module this product does not know to be destructive. An unread include never lowers
 a grade, but a rule that holds only irreversible changes will not hold one whose destructive work
 sits somewhere the grade could not see. Where missing one is unacceptable, hold every change that
-alters state. And a run the gate lets through executes what the branch holds when it starts, a few
-seconds after the grade, so a push landing in that window runs on a grade of the commit before it.
-A held run has no such window: it comes from a project and is pinned to the commit its approver was
-shown, and one that names its playbook by a path on the server is refused.</p>
+alters state. A run graded by its content runs the commit that was graded, even when a push lands
+before it starts, and is refused if that commit has since left the branch. A run queued before a fix
+is pushed therefore runs the code from before the fix: cancel it and submit it again to pick the fix
+up. A run that no rule grades by content runs what the branch holds when it starts. A held run is
+pinned to the commit its approver was shown and is refused once the branch holds another, and one
+that names its playbook by a path on the server is refused.</p>
 <p><strong>Isolation between runs on one executor.</strong> A run without an execution image runs as the server's
 own user, so while two runs overlap, either one's code can read the other's materialized
 credentials. SwitchTender governs what runs. It does not sandbox mutually untrusted code on one

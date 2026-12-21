@@ -113,6 +113,10 @@ var ErrPolicyUnavailable = errors.New("approval policies unavailable")
 // is the plan gate's guarantee that the code an approver read is the code that runs.
 var ErrCommitMoved = errors.New("the project moved to a different commit since this run was approved")
 
+// ErrGradedCommitGone is returned when a run the rules graded by content finds the commit they
+// graded no longer on its project's branch. Nobody approved such a run, so it does not say so.
+var ErrGradedCommitGone = errors.New("the graded commit has left the project's branch")
+
 // ErrSelfApproval is returned when the person who asked for a run tries to approve it and the rule
 // that held it requires a different approver. It is separation of duties: a gate the requester can
 // release themselves records a signature but stops nothing.
