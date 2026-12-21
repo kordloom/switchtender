@@ -79,6 +79,11 @@ var (
 	// ErrIncompleteSplit is returned when a shard retry targets a split that stored fewer shards than
 	// it counts, so no retry can tell which hosts never had one.
 	ErrIncompleteSplit = errors.New("split is missing shards")
+	// ErrSplitMoved is returned when a shard retry would wait for an approval while the project no
+	// longer holds the commit the split ran. The retry keeps that commit, and the claim refuses an
+	// approved run once the branch holds another, so a person would be asked to approve a run that
+	// could never execute.
+	ErrSplitMoved = errors.New("the project moved since the split ran")
 	// ErrNoFailedHosts is returned when a failed-host relaunch finds no host that failed.
 	ErrNoFailedHosts = errors.New("no failed hosts")
 	// ErrNoHostSummary is returned when a relaunch targets a run that recorded no per-host results,

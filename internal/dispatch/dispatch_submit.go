@@ -624,6 +624,30 @@ func inheritExecution(child, parent *run.Run) {
 	}
 }
 
+// refuseMovedRetry refuses a retry of failed shards an approval stands in front of when its project
+// no longer holds the commit the split ran.
+//
+// A retry keeps the split's commit, so every shard of one split runs the same code. A retry nobody
+// has to approve runs that commit wherever the branch has moved to. A held one is bound by its
+// approval instead, and an approved run is refused once the branch holds another commit, which used
+// to be found out only after somebody had approved it.
+func (d *Dispatcher) refuseMovedRetry(ctx context.Context, retry *run.Run) error {
+	if !awaitsApproval(retry) || retry.ProjectID == "" || retry.PinnedCommit == "" ||
+		retry.GitRef != "" || d.projects == nil || d.syncer == nil {
+		return nil
+	}
+	tip, err := d.fetchForGate(ctx, retry.ProjectID)
+	if err != nil {
+		return fmt.Errorf("%w: try again: project %s could not be fetched to read what it holds: %w",
+			ErrCommitUnpinned, retry.ProjectID, err)
+	}
+	if tip != retry.PinnedCommit {
+		return fmt.Errorf("%w: this split ran commit %s and the project now holds %s: submit the "+
+			"split again", ErrSplitMoved, retry.PinnedCommit, tip)
+	}
+	return nil
+}
+
 // RetryFailedShards creates and starts a new split run that re-runs only the failed shards of a
 // finished split parent, keeping each failed shard's host group. Shards that succeeded do not run
 // again. The new parent links back to the run it retries through RetryOf. Retrying the same parent
@@ -743,6 +767,10 @@ func (d *Dispatcher) RetryFailedShards(ctx context.Context, parentID string, opt
 	gate, perr := d.requiresApproval(ctx, retry)
 	if perr != nil {
 		return nil, perr
+	}
+	// Asked before anyone is asked to approve it. See refuseMovedRetry.
+	if err := d.refuseMovedRetry(ctx, retry); err != nil {
+		return nil, err
 	}
 	// Pinned while it is held, the same as the other submit paths. Without the pin, approving a
 	// retry released whatever the branch happened to hold when a claim finally picked it up, so

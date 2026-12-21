@@ -374,6 +374,10 @@ func (d *Dispatcher) projectKey(ctx context.Context, p *project.Project) (string
 // that names the ref holding that commit, such as a pull request's plan: its commit may sit on no
 // branch the checkout has fetched, so the ref is fetched, and the commit read where it landed.
 //
+// A retry of failed shards arrives already pinned to the commit its split was graded on, and keeps
+// that pin. The branch is still fetched for it, because this server may never have held the project,
+// and a commit it cannot read is graded as the worst case.
+//
 // It fetches only when a rule in force reads what the run's playbook or configuration does, which
 // a reversibility floor does for any run and a dry-run exclusion or a risk floor does for a dry
 // run, so an install without one pays no fetch on the submit path. A rule the license does not
@@ -408,7 +412,7 @@ func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run
 			d.fetchRefForGate(ctx, r)
 			continue
 		}
-		if r.PinnedCommit != "" {
+		if r.PinnedCommit != "" && !r.PinnedByGate {
 			continue
 		}
 		sha, ok := fetched[r.ProjectID]
@@ -423,7 +427,9 @@ func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run
 			}
 			fetched[r.ProjectID] = sha
 		}
-		r.PinnedCommit, r.PinnedByGate = sha, true
+		if r.PinnedCommit == "" {
+			r.PinnedCommit, r.PinnedByGate = sha, true
+		}
 	}
 	return nil
 }
