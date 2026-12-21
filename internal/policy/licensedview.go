@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/kordloom/switchtender/internal/license"
+	"github.com/kordloom/switchtender/internal/run"
 )
 
 // licensedView returns the rule set as this install's license lets it be evaluated. Every engine
@@ -59,4 +60,30 @@ func (p *Policy) unlicensedHold(refusal error) *Policy {
 	cp.MinRisk, cp.Reversibility = "", ""
 	cp.RequireDistinctApprover = false
 	return &cp
+}
+
+// ReadsSource reports whether a rule in force decides on what r's playbook or configuration does,
+// so its source has to be fetched and the run held to the commit that was read. A reversibility
+// floor does for every run, and so does a Rego policy that reads input.reversibility. For a dry
+// run, so do a rule that excludes dry runs, a risk floor, and every Rego policy: the scan decides
+// whether the dry run is change free, which decides whether the exclusion applies and how the run is
+// graded, and a Rego policy judges a dry run that is not change free as the real run it may be as
+// well as by what it reads. Nothing else in a rule reads a playbook's or a configuration's content.
+//
+// The rules are read as the license lets them be evaluated. One it does not cover is a plain hold
+// that weighs no content, and asking the stored rule instead fetched the project and pinned the run
+// for a floor nothing applied.
+func ReadsSource(policies []*Policy, r *run.Run) bool {
+	for _, p := range licensedView(policies) {
+		if p == nil {
+			continue
+		}
+		if p.Reversibility != "" || (r.DryRun && (p.ExcludeDryRun || p.MinRisk != "")) {
+			return true
+		}
+		if p.Rego != nil && !p.Rego.withheld() && (r.DryRun || p.Rego.Reads("reversibility")) {
+			return true
+		}
+	}
+	return false
 }

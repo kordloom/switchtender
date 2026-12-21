@@ -348,7 +348,8 @@ func (d *Dispatcher) projectKey(ctx context.Context, p *project.Project) (string
 //
 // It fetches only when a rule in force reads what the run's playbook or configuration does, which
 // a reversibility floor does for any run and a dry-run exclusion or a risk floor does for a dry
-// run, so an install without one pays no fetch on the submit path. The fetch installs none of the
+// run, so an install without one pays no fetch on the submit path. A rule the license does not
+// cover grades nothing, so it causes no fetch and no pin either. The fetch installs none of the
 // project's dependencies, which only the sync for a claimed run does.
 //
 // A failed fetch of a branch refuses the submission, held or not, and the submitter tries again.
@@ -371,7 +372,7 @@ func (d *Dispatcher) refreshForGate(policies []*policy.Policy, units ...*run.Run
 	fetched := map[string]string{}
 	for _, r := range units {
 		if r == nil || r.ProjectID == "" || r.CommitSHA != "" || !scannable(r) ||
-			!readsPlaybook(policies, r) {
+			!policy.ReadsSource(policies, r) {
 			continue
 		}
 		if r.GitRef != "" {
@@ -433,28 +434,6 @@ func (d *Dispatcher) fetchRefForGate(ctx context.Context, r *run.Run) {
 	if err != nil {
 		d.log.Warn("dispatch: fetch ref for the gate: "+err.Error(), zap.String("project", p.ID))
 	}
-}
-
-// readsPlaybook reports whether a rule in force decides on what r's playbook or configuration
-// does. A reversibility floor does for every run, and so does a Rego policy that reads
-// input.reversibility. For a dry run, so do a rule that excludes dry runs, a risk floor, and every
-// Rego policy: the scan decides whether the dry run is change free, which decides whether the
-// exclusion applies and how the run is graded, and a Rego policy judges a dry run that is not
-// change free as the real run it may be as well as by what it reads. Nothing else in a rule reads a
-// playbook's or a configuration's content.
-func readsPlaybook(policies []*policy.Policy, r *run.Run) bool {
-	for _, p := range policies {
-		if p == nil {
-			continue
-		}
-		if p.Reversibility != "" || (r.DryRun && (p.ExcludeDryRun || p.MinRisk != "")) {
-			return true
-		}
-		if p.Rego != nil && (r.DryRun || p.Rego.Reads("reversibility")) {
-			return true
-		}
-	}
-	return false
 }
 
 // stampCommit records the commit a sync checked out and refuses a run pinned to a different one. The
