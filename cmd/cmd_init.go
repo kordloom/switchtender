@@ -124,8 +124,10 @@ func runInit(cmd *cobra.Command, _ []string) error {
 	return nil
 }
 
-// finishInit creates the first admin account and writes the systemd unit, once the config file
-// holds the keys. kept reports that the encryption key and salt were already in that file, and
+// finishInit writes the systemd unit and creates the first admin account, once the config file
+// holds the keys. The account comes last, so nothing can fail between saving it and showing the
+// password init made for it: a rerun finds the account and leaves it, and nobody would ever learn
+// the password. kept reports that the encryption key and salt were already in that file, and
 // auditKey is the audit signing seed it holds, empty for none.
 func finishInit(ctx context.Context, bundle storeBundle, kept bool, auditKey string) error {
 	// With a key in hand the chain has to be bound to the install the key names, or the first server
@@ -133,6 +135,9 @@ func finishInit(ctx context.Context, bundle storeBundle, kept bool, auditKey str
 	if auditKey != "" {
 		restore := setEnv(identity.KeyEnv, auditKey)
 		defer restore()
+	}
+	if err := writeSystemdUnit(); err != nil {
+		return err
 	}
 
 	// A rerun finds the admin account the first run made. Creating it again failed on the unique
@@ -165,29 +170,6 @@ func finishInit(ctx context.Context, bundle storeBundle, kept bool, auditKey str
 		}
 	}
 
-	if initSystemd != "" {
-		dbPath, err := filepath.Abs(initDB)
-		if err != nil {
-			return fmt.Errorf("resolve database path: %w", err)
-		}
-		exe, err := os.Executable()
-		if err != nil {
-			return fmt.Errorf("resolve this binary's path for the unit: %w", err)
-		}
-		account, group, err := unitAccount()
-		if err != nil {
-			return err
-		}
-		unit := systemdUnit(unitSpec{DB: dbPath, Addr: initAddr, Exe: exe, WorkDir: filepath.Dir(dbPath),
-			User: account, Group: group})
-		if err := os.WriteFile(initSystemd, []byte(unit), 0o644); err != nil {
-			return fmt.Errorf("write systemd unit: %w", err)
-		}
-		if account == "root" {
-			fmt.Fprintln(os.Stderr, rootUnitNote)
-		}
-	}
-
 	if kept {
 		fmt.Fprintf(os.Stderr, "Kept the encryption key and salt already in %s, so the credentials "+
 			"sealed under them still open. Delete that file first if you meant to start over.\n",
@@ -198,6 +180,34 @@ func finishInit(ctx context.Context, bundle storeBundle, kept bool, auditKey str
 			"included.\n", initAdmin)
 	}
 	printInitSummary(os.Stderr, generated, password, auditKey != "")
+	return nil
+}
+
+// writeSystemdUnit writes the unit --systemd names, and does nothing without the flag.
+func writeSystemdUnit() error {
+	if initSystemd == "" {
+		return nil
+	}
+	dbPath, err := filepath.Abs(initDB)
+	if err != nil {
+		return fmt.Errorf("resolve database path: %w", err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve this binary's path for the unit: %w", err)
+	}
+	account, group, err := unitAccount()
+	if err != nil {
+		return err
+	}
+	unit := systemdUnit(unitSpec{DB: dbPath, Addr: initAddr, Exe: exe, WorkDir: filepath.Dir(dbPath),
+		User: account, Group: group})
+	if err := os.WriteFile(initSystemd, []byte(unit), 0o644); err != nil {
+		return fmt.Errorf("write systemd unit: %w", err)
+	}
+	if account == "root" {
+		fmt.Fprintln(os.Stderr, rootUnitNote)
+	}
 	return nil
 }
 

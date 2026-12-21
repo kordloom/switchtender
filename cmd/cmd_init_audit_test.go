@@ -330,3 +330,43 @@ func TestInitConfigIsWrittenThroughALink(t *testing.T) {
 		t.Errorf("the config's mode is %v, %v, want 0600", info.Mode(), err)
 	}
 }
+
+// TestInitMakesNoAdminWhenTheUnitCannotBeWritten pins that init never leaves an admin account whose
+// generated password it did not show. The account was saved before the unit was written, so a failed
+// unit ended init without printing the password, and the rerun found the account and left it.
+func TestInitMakesNoAdminWhenTheUnitCannotBeWritten(t *testing.T) {
+	// Not parallel: init reads package-level flag variables and the environment.
+	dir := t.TempDir()
+	cfg, db := filepath.Join(dir, "switchtender.env"), filepath.Join(dir, "st.db")
+	pointInitAt(t, cfg, db, "", false)
+	t.Setenv("SWITCHTENDER_ADMIN_PASSWORD", "")
+	setString(t, &initSystemd, filepath.Join(dir, "missing", "switchtender.service"))
+	err := runInit(testCommand(), nil)
+	if err == nil || !strings.Contains(err.Error(), "write systemd unit") {
+		t.Fatalf("runInit() error = %v, want the failed unit", err)
+	}
+	accounts := func() int {
+		t.Helper()
+		bundle, err := openBundle(db)
+		if err != nil {
+			t.Fatalf("openBundle() error = %v", err)
+		}
+		defer func() { _ = bundle.Close() }()
+		list, err := bundle.Users().List(context.Background())
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		return len(list)
+	}
+	if n := accounts(); n != 0 {
+		t.Fatalf("init failed and left %d accounts whose password it never showed", n)
+	}
+	setString(t, &initSystemd, filepath.Join(dir, "switchtender.service"))
+	setBool(t, &initForce, true)
+	if err := runInit(testCommand(), nil); err != nil {
+		t.Fatalf("runInit(--force) error = %v", err)
+	}
+	if n := accounts(); n != 1 {
+		t.Errorf("accounts after the rerun = %d, want 1", n)
+	}
+}
