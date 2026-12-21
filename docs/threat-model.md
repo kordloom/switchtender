@@ -391,6 +391,14 @@ the database, the producer key, and the approval records. Unless `--allow-contai
 `--default-image` are both set, the server and each worker log a warning at startup saying their
 runs execute on that host as that OS user, and the doctor reports the same finding for the server.
 
+**A NAT64 prefix of your own.** The server refuses to connect to a cloud metadata address, also when
+a NAT64 gateway would translate an IPv6 address into one. It recognizes the well-known prefix,
+64:ff9b::/96, and every prefix length inside the local-use range, 64:ff9b:1::/48. It cannot
+recognize a prefix picked from your own address space, so on such a network block the metadata
+address at the gateway. An address in the local-use range does not say how long its prefix is, so
+every reading of it is checked, and a rare public address there is refused because another reading
+of it looks blocked.
+
 **Availability.** Fail-closed means exactly what it says: if the chain cannot be written or the
 policies cannot be read, changes stop. An attacker who can take down the database can halt
 automation. That trade is deliberate, refusing silently unrecorded changes at the cost of refusing

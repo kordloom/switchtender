@@ -2,6 +2,7 @@ package safedial
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 )
@@ -122,5 +123,65 @@ func TestBlockedSeesThroughNAT64(t *testing.T) {
 					test.WantOffHost)
 			}
 		})
+	}
+}
+
+// embedNAT64 returns the address a gateway with a prefix of bits length inside 64:ff9b:1::/48 gives
+// v4, with fill in every byte the layout leaves unused. The byte positions are RFC 6052's, written
+// out here so the test does not read them from the code it checks.
+func embedNAT64(t *testing.T, bits int, v4 string, fill byte) string {
+	t.Helper()
+	at, ok := map[int][4]int{
+		48: {6, 7, 9, 10}, 56: {7, 9, 10, 11}, 64: {9, 10, 11, 12}, 96: {12, 13, 14, 15},
+	}[bits]
+	if !ok {
+		t.Fatalf("no layout for /%d", bits)
+	}
+	ip := net.ParseIP("64:ff9b:1::")
+	for i := 6; i < len(ip); i++ {
+		ip[i] = fill
+	}
+	for i, b := range net.ParseIP(v4).To4() {
+		ip[at[i]] = b
+	}
+	return net.JoinHostPort(ip.String(), "80")
+}
+
+// TestBlockedReadsEveryNAT64Layout pins that a refused IPv4 address is refused wherever a local-use
+// NAT64 prefix of any length puts it, whatever fills the bytes around it, and that a public address
+// is still dialed. Only the last four bytes were read, so the shorter prefixes reached the metadata
+// service, and a public address under one of them read as 0.0.0.0 and was refused.
+func TestBlockedReadsEveryNAT64Layout(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		V4                       string
+		WantBlocked, WantOffHost bool
+	}{
+		{V4: "169.254.169.254", WantBlocked: true, WantOffHost: true}, // Test 0: The metadata service.
+		{V4: "100.100.100.200", WantBlocked: true, WantOffHost: true}, // Test 1: Another cloud's.
+		{V4: "127.0.0.1", WantOffHost: true},                          // Test 2: Loopback, off host only.
+		{V4: "8.8.8.8"},                                               // Test 3: A public address.
+		{V4: "0.0.0.0", WantBlocked: true, WantOffHost: true},         // Test 4: The unspecified address.
+	}
+	for testNum, test := range tests {
+		for _, bits := range []int{48, 56, 64, 96} {
+			for _, fill := range []byte{0, 1, 0xff} {
+				if fill != 0 && test.V4 == "0.0.0.0" {
+					// Nonzero bytes around it make another reading of the address, which is dialed.
+					continue
+				}
+				t.Run(fmt.Sprintf("test %d /%d fill %d", testNum, bits, fill), func(t *testing.T) {
+					t.Parallel()
+					address := embedNAT64(t, bits, test.V4, fill)
+					if err := Blocked(address); (err != nil) != test.WantBlocked {
+						t.Errorf("Blocked(%s) = %v, want refused %v", address, err, test.WantBlocked)
+					}
+					if err := BlockedOffHost(address); (err != nil) != test.WantOffHost {
+						t.Errorf("BlockedOffHost(%s) = %v, want refused %v", address, err,
+							test.WantOffHost)
+					}
+				})
+			}
+		}
 	}
 }
