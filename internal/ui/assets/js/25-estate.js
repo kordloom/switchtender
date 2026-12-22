@@ -81,11 +81,7 @@ async function loadEstate() {
 			const tr = document.createElement("tr");
 			const hostCell = document.createElement("td");
 			hostCell.className = "mono";
-			const link = document.createElement("a");
-			link.href = "/ui/hosts/" + encodeURIComponent(entry.host);
-			link.textContent = hostLabel(entry.host);
-			link.title = entry.host;
-			hostCell.appendChild(link);
+			hostCell.appendChild(hostNameNode(entry.host));
 			tr.appendChild(hostCell);
 
 			const second = document.createElement("td");

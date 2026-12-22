@@ -184,16 +184,14 @@ function renderMatrix(model) {
 	hosts.forEach((host, ri) => {
 		const tr = document.createElement("tr");
 		const rowTh = document.createElement("th");
-		const hostLink = document.createElement("a");
-		hostLink.href = "/ui/hosts/" + encodeURIComponent(host);
-		hostLink.textContent = host;
+		const hostName = hostNameNode(host);
+		hostName.textContent = host;
 		// The column is bounded in CSS so one long name cannot cover the grid, so the full name has
 		// to stay reachable: title for hover, and the accessible name for a screen reader, which
 		// would otherwise read only the truncated text.
-		hostLink.title = host;
-		hostLink.setAttribute("aria-label", host);
-		hostLink.dataset.tip = "Open this host's history";
-		rowTh.appendChild(hostLink);
+		hostName.setAttribute("aria-label", host);
+		if (hostPageHref(host)) hostName.dataset.tip = "Open this host's history";
+		rowTh.appendChild(hostName);
 		rowTh.dataset.ri = ri;
 		tr.appendChild(rowTh);
 		tasks.forEach((task, ci) => {
@@ -533,7 +531,8 @@ function showDrill(info) {
 		}));
 	}
 	if (info.host) {
-		actions.appendChild(drillLink("Host page", "/ui/hosts/" + encodeURIComponent(info.host)));
+		const page = hostPageHref(info.host);
+		if (page) actions.appendChild(drillLink("Host page", page));
 		actions.appendChild(drillLink("Runs on this host",
 			"/ui/runs?q=" + encodeURIComponent("host:" + info.host)));
 	}

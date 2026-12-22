@@ -108,19 +108,20 @@ function hostLabel(host) {
 	return parts.slice(-2).join("/");
 }
 
-// hostHasPage reports whether a host's page can be reached by a link. The server refuses a name
-// with a ".." part, a browser rewrites a link to "." before sending it, and "/" alone names no
-// segment to route on.
-function hostHasPage(host) {
-	return host !== "." && host !== "/" && !String(host || "").split("/").includes("..");
+// hostPageHref returns the address of a host's page, or the empty string when no link can reach it.
+// The server refuses a name with a ".." part, a browser rewrites a link to "." before sending it, and
+// "/" alone names no segment to route on. Every link to a host page is built here.
+function hostPageHref(host) {
+	if (!host || host === "." || host === "/" || String(host).split("/").includes("..")) return "";
+	return "/ui/hosts/" + encodeURIComponent(host);
 }
 
 // hostNameNode builds the name of a host for a table: a link to its page, or plain text when no
 // link to it can work.
 function hostNameNode(host) {
-	const linked = hostHasPage(host);
-	const el = document.createElement(linked ? "a" : "span");
-	if (linked) el.href = "/ui/hosts/" + encodeURIComponent(host);
+	const href = hostPageHref(host);
+	const el = document.createElement(href ? "a" : "span");
+	if (href) el.href = href;
 	el.textContent = hostLabel(host);
 	el.title = host;
 	return el;

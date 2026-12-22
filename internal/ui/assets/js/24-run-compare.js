@@ -99,11 +99,7 @@ function renderCompare(c) {
 	for (const h of hostList) {
 		const row = document.createElement("tr");
 		const hostCell = document.createElement("td");
-		const hostLink = document.createElement("a");
-		hostLink.href = "/ui/hosts/" + encodeURIComponent(h.host);
-		hostLink.textContent = hostLabel(h.host);
-		hostLink.title = h.host;
-		hostCell.appendChild(hostLink);
+		hostCell.appendChild(hostNameNode(h.host));
 		row.appendChild(hostCell);
 		const verdict = COMPARE_VERDICTS[h.verdict] || { cls: "", label: h.verdict };
 		const badgeCell = document.createElement("td");
