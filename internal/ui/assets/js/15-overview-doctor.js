@@ -825,9 +825,10 @@ function renderFleetSnapshot(hosts) {
 	if (head) head.hidden = !ranked.length;
 	if (!ranked.length) { el.appendChild(emptyLine("No host history yet.")); return; }
 	for (const h of ranked) {
-		const row = document.createElement("a");
+		const href = hostPageHref(h.host);
+		const row = document.createElement(href ? "a" : "div");
 		row.className = "ov-row";
-		row.href = "/ui/hosts/" + encodeURIComponent(h.host);
+		if (href) row.href = href;
 		const name = document.createElement("span");
 		name.className = "ov-row-name mono ov-c-name";
 		name.textContent = hostLabel(h.host);
@@ -854,7 +855,8 @@ function renderFleetSnapshot(hosts) {
 		row.appendChild(state);
 		const go = document.createElement("span");
 		go.className = "ov-row-go ov-c-go";
-		go.innerHTML = svgIcon('<polyline points="9 18 15 12 9 6"/>');
+		// The slot stays for the columns, and the arrow shows only on a row that leads somewhere.
+		if (href) go.innerHTML = svgIcon('<polyline points="9 18 15 12 9 6"/>');
 		row.appendChild(go);
 		el.appendChild(row);
 	}

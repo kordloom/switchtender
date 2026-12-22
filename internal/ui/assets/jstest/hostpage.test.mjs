@@ -2,7 +2,7 @@
 // wording.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { loadParts } from "./loader.mjs";
+import { evalIn, loadParts } from "./loader.mjs";
 import { loadPage } from "./pages.mjs";
 
 // 08-auth-status.js carries the shared duration formatter that fmtSeconds delegates to, so the
@@ -134,5 +134,64 @@ test("the drift and fleet tables link a host only when its page can be reached",
 			assert.equal(link ? link.getAttribute("href") : null, tc.WantHref, p.page + " test " + i);
 			assert.equal(cell.textContent, app.hostLabel(tc.In), p.page + " test " + i);
 		}
+	}
+});
+
+// The overview, the run grid, the run comparison, and the estate name hosts too, and each built its
+// own link, so a host named by a relative folder still led to an error from those four.
+test("every other page links a host only when its page can be reached", async () => {
+	const good = "./infra";
+	const bad = "../infra";
+	const goodHref = "/ui/hosts/.%2Finfra";
+	const hrefs = (el) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+
+	const overview = loadPage("overview");
+	overview.app.renderFleetSnapshot([good, bad].map((host, i) =>
+		({ host, failures: 2 - i, total: 2, flaky: false })));
+	const cards = [...overview.document.querySelectorAll("#ov-fleet .ov-row")];
+	assert.deepEqual(cards.map((c) => c.getAttribute("href")), [goodHref, null], "overview");
+	assert.deepEqual(cards.map((c) => c.querySelectorAll(".ov-row-go svg").length), [1, 0],
+		"the overview arrow shows only on a row that leads somewhere");
+
+	const compare = loadPage("compare", { vars: { RunID: "run_new" } });
+	const side = { worst: "ok", failures: 0, changed: 0 };
+	compare.app.renderCompare({
+		a: { id: "run_new", status: "succeeded", created_at: "2026-12-21T00:10:00Z" },
+		b: { id: "run_old", status: "succeeded", created_at: "2026-12-21T00:00:00Z" },
+		same_source: true, duration_delta_seconds: 0,
+		totals: { ok: 2, broke: 0, recovered: 0, still_failing: 0, added: 0, removed: 0 },
+		hosts: [good, bad].map((host) => ({ host, verdict: "ok", a: side, b: side })), tasks: [],
+	});
+	const compared = compare.document.getElementById("compare-hosts");
+	assert.deepEqual(hrefs(compared), [goodHref], "compare");
+	assert.ok(compared.textContent.includes(bad), "compare still names the host");
+
+	const estate = loadPage("estate", { routes: { "/v1/estate": {
+		at: "2026-12-21T23:59:59Z", total: 2, horizon: "2026-12-01T00:00:00Z",
+		hosts: [good, bad].map((host) =>
+			({ host, run_id: "run_a", gathered_at: "2026-12-21T12:00:00Z", facts: {} })),
+	} } });
+	await estate.app.loadEstate();
+	const listed = estate.document.getElementById("estate");
+	assert.deepEqual(hrefs(listed).filter((h) => h.startsWith("/ui/hosts/")), [goodHref], "estate");
+	assert.ok(listed.textContent.includes(bad), "estate still names the host");
+
+	const detail = loadPage("detail", { vars: { RunID: "run_1" } });
+	const events = [
+		{ type: "task_start", task: "plan", time: "2026-12-21T12:00:01Z" },
+		{ type: "runner_ok", host: good, task: "plan", time: "2026-12-21T12:00:02Z" },
+		{ type: "runner_ok", host: bad, task: "plan", time: "2026-12-21T12:00:02Z" },
+	];
+	evalIn(detail.app, "detailState = { runId: 'run_1', run: { id: 'run_1' }, events: [], model: null };");
+	detail.app.renderMatrix(detail.app.buildModel(events));
+	const heads = [...detail.document.querySelectorAll("table.matrix tbody th")];
+	const byName = Object.fromEntries(heads.map((h) => [h.textContent, hrefs(h)]));
+	assert.deepEqual(byName, { [good]: [goodHref], [bad]: [] }, "run grid");
+	detail.app.ensureDrill();
+	for (const [host, want] of [[good, true], [bad, false]]) {
+		detail.app.showDrill({ host, task: "plan", outcome: "ok" });
+		const labels = [...detail.document.querySelectorAll(".drill-actions a")].map((a) => a.textContent);
+		assert.equal(labels.includes("Host page"), want, "run grid drill for " + host);
+		assert.ok(labels.includes("Runs on this host"), "the history link stays for " + host);
 	}
 });
