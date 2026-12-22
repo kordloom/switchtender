@@ -277,6 +277,13 @@ func redactDepth(text, mask string, found *[]Assignment, depth int, wide, word b
 		n, keepQuotes := read(text[valueStart:], line, closer)
 		valueEnd := valueStart + n
 		value := text[valueStart:valueEnd]
+		// Text joined onto the quote that closes the string holding a secret is the rest of that
+		// secret: the shell hands echo "password:hun"ter2 the word password:hunter2, and ending the
+		// value at the quote left ter2 in the clear.
+		joined := 0
+		if value != "" && !keepQuotes && SecretKey(name) {
+			joined = joinedLen(text[valueEnd:], closer)
+		}
 		out.WriteString(text[pos:valueStart])
 		switch {
 		case value == "":
@@ -294,6 +301,15 @@ func redactDepth(text, mask string, found *[]Assignment, depth int, wide, word b
 				}
 			}
 			*found = append(*found, Assignment{Name: name, Value: decode(value, closer), Raw: value})
+			if joined > 0 {
+				// Both readings are reported, since a program that is not a shell may take the value
+				// to end at the quote. The quote is written back so a second pass ends there too.
+				whole := text[valueStart : valueEnd+joined]
+				*found = append(*found, Assignment{Name: name, Raw: whole,
+					Value: decode(value, closer) + shellValue(whole[len(value)+1:], 0)})
+				out.WriteByte(closer)
+				value, valueEnd, quote = whole, valueEnd+joined, 0
+			}
 		case depth > 0 && (strings.IndexByte(value, '=') >= 0 || strings.IndexByte(value, ':') >= 0):
 			// The value may be a secret joined onto this one, like a=psql;password=x or a yaml line
 			// note: ... ansible_ssh_pass: x, so it can hold either separator. Scan it once, spending a
@@ -317,6 +333,12 @@ func redactDepth(text, mask string, found *[]Assignment, depth int, wide, word b
 			open, inner, close := splitQuoted(value)
 			if isWord && open != "" &&
 				quotedEnd(value, 0, closer, value[0] == '"' || closer == '"') != len(value) {
+				open, inner, close = "", value, ""
+			}
+			// The wide reading peels the pair on the same terms. Two scalars with text between them,
+			// as in "pAss:X", "pAss:X", also open and end with a quote, and peeling those as a pair
+			// read the first password to the last quote and swallowed the text between.
+			if !isWord && !keepQuotes && open != "" && yamlQuotedEnd(value, closer) != len(value) {
 				open, inner, close = "", value, ""
 			}
 			var innerLiterals []int
@@ -358,6 +380,21 @@ func redactDepth(text, mask string, found *[]Assignment, depth int, wide, word b
 	}
 	out.WriteString(text[pos:])
 	return out.String()
+}
+
+// joinedLen returns how many bytes of rest, the text from where a value ends, a shell joins onto that
+// value: closer, the quote holding the value, and the word that follows it. It returns zero when the
+// value does not end at closer or nothing is joined there. A comma, a colon, or a bracket after the
+// quote is a JSON body going on to its next token, so it joins nothing.
+func joinedLen(rest string, closer byte) int {
+	if closer == 0 || len(rest) < 2 || rest[0] != closer || strings.IndexByte(",:}])", rest[1]) >= 0 {
+		return 0
+	}
+	n := shellWord(rest[1:], 0, nil)
+	if n == 0 {
+		return 0
+	}
+	return n + 1
 }
 
 // opensEntry reports whether lead, the text before a name on its line, leaves the name opening a
